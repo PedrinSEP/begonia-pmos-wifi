@@ -439,6 +439,14 @@ static int mt6785_afe_probe(struct platform_device *pdev)
 		 MT6785_AFE_IRQ_SPI, afe->irq);
 
 	if (enable_hw) {
+		pm_runtime_enable(&pdev->dev);
+		ret = pm_runtime_get_sync(&pdev->dev);
+		if (ret < 0) {
+			dev_warn(&pdev->dev,
+				 "pm_runtime_get_sync failed (%d), continuing\n", ret);
+			pm_runtime_put_noidle(&pdev->dev);
+		}
+
 		if (IS_ERR(afe->clk_infra_aud) || IS_ERR(afe->clk_infra_26m) ||
 		    IS_ERR(afe->clk_top_aud) || IS_ERR(afe->clk_top_intbus) ||
 		    IS_ERR(afe->clk_aud_afe) || IS_ERR(afe->clk_aud_dac) ||
@@ -518,6 +526,8 @@ static void mt6785_afe_remove(struct platform_device *pdev)
 	if (afe->hw_enabled) {
 		free_irq(afe->irq, afe);
 		afe_disable_clocks(afe);
+		pm_runtime_put_sync(&pdev->dev);
+		pm_runtime_disable(&pdev->dev);
 	}
 	if (afe->base)
 		iounmap(afe->base);
@@ -532,9 +542,16 @@ static void mt6785_afe_remove(struct platform_device *pdev)
 	snd_card_free(afe->card);
 }
 
+static const struct of_device_id mt6785_afe_of_match[] = {
+	{ .compatible = "mediatek,mt6785-afe-begonia" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, mt6785_afe_of_match);
+
 static struct platform_driver mt6785_afe_driver = {
 	.driver = {
 		.name = "mt6785-afe-begonia",
+		.of_match_table = mt6785_afe_of_match,
 	},
 	.probe = mt6785_afe_probe,
 	.remove = mt6785_afe_remove,
@@ -542,11 +559,19 @@ static struct platform_driver mt6785_afe_driver = {
 
 static int __init mt6785_afe_begonia_init(void)
 {
+	struct device_node *np;
 	int ret;
 
 	ret = platform_driver_register(&mt6785_afe_driver);
 	if (ret)
 		return ret;
+
+	/* Prefer DT-instantiated node (gives power-domains & pinctrl automatically) */
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6785-afe-begonia");
+	if (np) {
+		of_node_put(np);
+		return 0;
+	}
 
 	g_pdev = platform_device_register_simple("mt6785-afe-begonia", -1, NULL, 0);
 	if (IS_ERR(g_pdev)) {
