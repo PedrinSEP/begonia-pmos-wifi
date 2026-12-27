@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Device tree additions for Xiaomi Redmi Note 8 Pro (xiaomi-begonia):
+ *   - Enables i2c6 (0x11005000, GPIO45/46) with NXP TFA9874 SmartPA @ 0x34
+ *   - Adds begonia AFE helper node wired to MT6785_POWER_DOMAIN_AUDIO & audio pinctrl
+ *   - Enables MT6359 VAUD18 analog audio rail
+ *
+ * Verified against:
+ *   - minorum/linux @ 3a1ea7694219eb2fd513f0e630f2a882eab5c86f
+ *   - xiaomi-begonia-dev/android_kernel_xiaomi_mt6785 (mt6785.dts)
+ */
+
+&{/} {
+	afe_begonia: afe-begonia {
+		compatible = "mediatek,mt6785-afe-begonia";
+		power-domains = <&spm MT6785_POWER_DOMAIN_AUDIO>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&aud_i2s3_pins>, <&aud_pmic_pins>;
+		status = "okay";
+	};
+};
+
+&i2c6 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c6_pins>;
+	status = "okay";
+
+	tfa9874: amplifier@34 {
+		compatible = "nxp,tfa9874", "mediatek,speaker_amp";
+		reg = <0x34>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&pio 24 GPIO_ACTIVE_HIGH>;
+		interrupts-extended = <&pio 69 IRQ_TYPE_EDGE_FALLING>;
+		status = "okay";
+	};
+};
+
+&mt6359_vaud18_ldo_reg {
+	regulator-always-on;
+};
+
+&pio {
+	aud_i2s3_pins: aud-i2s3-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO67__FUNC_I2S3_LRCK>,
+				 <PINMUX_GPIO68__FUNC_I2S3_DO>,
+				 <PINMUX_GPIO70__FUNC_I2S0_DI>,
+				 <PINMUX_GPIO71__FUNC_I2S3_BCK>;
+		};
+	};
+
+	aud_pmic_pins: aud-pmic-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO189__FUNC_AUD_CLK_MOSI>,
+				 <PINMUX_GPIO190__FUNC_AUD_SYNC_MOSI>,
+				 <PINMUX_GPIO191__FUNC_AUD_DAT_MOSI0>,
+				 <PINMUX_GPIO192__FUNC_AUD_DAT_MOSI1>,
+				 <PINMUX_GPIO193__FUNC_AUD_DAT_MISO0>,
+				 <PINMUX_GPIO194__FUNC_AUD_DAT_MISO1>;
+		};
+	};
+
+	i2c6_pins: i2c6-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO45__FUNC_SCL6>,
+				 <PINMUX_GPIO46__FUNC_SDA6>;
+			bias-pull-up;
+		};
+	};
+};
