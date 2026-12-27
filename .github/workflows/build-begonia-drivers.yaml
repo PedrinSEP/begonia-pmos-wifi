@@ -1,0 +1,65 @@
+name: Build begonia out-of-tree drivers (audio + fp_wakeup + tfa9874)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-drivers:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc make flex bison libssl-dev libelf-dev bc zstd curl tar >/dev/null
+
+      - name: Fetch kernel 6.16.4 source & modules_prepare
+        run: |
+          set -euo pipefail
+          TAG="3a1ea7694219eb2fd513f0e630f2a882eab5c86f"
+          mkdir -p /tmp/ksrc
+          curl -fL "https://gitlab.nura.eco/minorum/linux/-/archive/${TAG}/linux-3a1ea769.tar.gz" -o /tmp/k.tar.gz
+          tar -xzf /tmp/k.tar.gz -C /tmp/ksrc --strip-components=1
+          cp bt-mtk-wmt/kernel.config /tmp/ksrc/.config
+          make -C /tmp/ksrc ARCH=arm64 olddefconfig
+          # Exact vermagic match with running kernel: "6.16.4 SMP preempt mod_unload aarch64"
+          sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=""/' /tmp/ksrc/.config
+          sed -i 's/^CONFIG_LOCALVERSION_AUTO=y/# CONFIG_LOCALVERSION_AUTO is not set/' /tmp/ksrc/.config
+          make -C /tmp/ksrc ARCH=arm64 -j"$(nproc)" modules_prepare
+
+      - name: Compile fp_wakeup.ko, tfa9874_begonia.ko, mt6785_afe_begonia.ko
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/drv-out
+
+          for dir in fp-wakeup tfa9874-begonia audio-mt6785; do
+            echo "=== Building ${dir} ==="
+            make -C /tmp/ksrc M="$PWD/${dir}" KDIR=/tmp/ksrc ARCH=arm64 KBUILD_MODPOST_WARN=1 -j"$(nproc)" modules
+            for ko in "${dir}"/*.ko; do
+              cp "$ko" /tmp/drv-out/
+              modinfo "$ko"
+              zstd -19 -f "$ko" -o "/tmp/drv-out/$(basename "$ko").zst"
+            done
+          done
+
+          ls -lh /tmp/drv-out/
+
+      - name: Compile upstream mt6359.c codec out-of-tree (optional)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mt6359-build
+          cp /tmp/ksrc/sound/soc/codecs/mt6359.{c,h} /tmp/mt6359-build/
+          echo 'obj-m += mt6359.o' > /tmp/mt6359-build/Makefile
+          make -C /tmp/ksrc M=/tmp/mt6359-build KDIR=/tmp/ksrc ARCH=arm64 KBUILD_MODPOST_WARN=1 -j"$(nproc)" modules
+          cp /tmp/mt6359-build/mt6359.ko /tmp/drv-out/
+          modinfo /tmp/drv-out/mt6359.ko
+          zstd -19 -f /tmp/drv-out/mt6359.ko -o /tmp/drv-out/mt6359.ko.zst
+
+      - name: Upload begonia drivers artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: begonia-extra-drivers-6.16.4
+          path: /tmp/drv-out/
+          retention-days: 14
