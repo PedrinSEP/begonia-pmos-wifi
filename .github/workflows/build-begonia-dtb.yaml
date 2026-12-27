@@ -1,0 +1,52 @@
+name: Build begonia DTB (audio + i2c6 TFA9874 + pinmux)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-dtb:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc make flex bison libssl-dev libelf-dev bc zstd curl tar patch device-tree-compiler >/dev/null
+
+      - name: Fetch kernel 6.16.4 & apply battery + audio/i2c6 DTS
+        run: |
+          set -euo pipefail
+          TAG="3a1ea7694219eb2fd513f0e630f2a882eab5c86f"
+          mkdir -p /tmp/ksrc
+          curl -fL "https://gitlab.nura.eco/minorum/linux/-/archive/${TAG}/linux-3a1ea769.tar.gz" -o /tmp/k.tar.gz
+          tar -xzf /tmp/k.tar.gz -C /tmp/ksrc --strip-components=1
+
+          # Apply existing battery DTS patch (0004)
+          BAT_PATCH=".github/overlay/pmaports/device/testing/linux-postmarketos-mediatek-mt6785/0004-arm64-dts-mediatek-mt6785-xiaomi-begonia-Add-the-bat.patch"
+          if [ -f "$BAT_PATCH" ]; then
+            patch -d /tmp/ksrc -p1 < "$BAT_PATCH"
+          fi
+
+          # Append verified audio + i2c6 TFA9874 + pinmux DTS overlay
+          cat patches/0019-mt6785-xiaomi-begonia-audio-i2c6.dtsi >> /tmp/ksrc/arch/arm64/boot/dts/mediatek/mt6785-xiaomi-begonia.dts
+
+          cp bt-mtk-wmt/kernel.config /tmp/ksrc/.config
+          make -C /tmp/ksrc ARCH=arm64 olddefconfig
+
+      - name: Compile mt6785-xiaomi-begonia.dtb
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dtb-out
+          make -C /tmp/ksrc ARCH=arm64 -j"$(nproc)" mediatek/mt6785-xiaomi-begonia.dtb
+          cp /tmp/ksrc/arch/arm64/boot/dts/mediatek/mt6785-xiaomi-begonia.dtb /tmp/dtb-out/
+          ls -lh /tmp/dtb-out/
+          # Sanity check key nodes exist in compiled DTB
+          dtc -I dtb -O dts /tmp/dtb-out/mt6785-xiaomi-begonia.dtb 2>/dev/null | grep -E "afe-begonia|tfa9874|amplifier@34|aud-i2s3-pins|i2c6-pins"
+
+      - name: Upload compiled DTB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mt6785-xiaomi-begonia-dtb-audio
+          path: /tmp/dtb-out/
+          retention-days: 14
