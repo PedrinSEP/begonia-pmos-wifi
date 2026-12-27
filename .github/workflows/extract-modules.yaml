@@ -1,0 +1,44 @@
+name: Extract WiFi/BT modules only (tiny artifact)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Download artifact 17995428568 and extract /usr/lib/modules + boot.img
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq android-sdk-libsparse-utils e2fsprogs parted zstd >/dev/null
+          mkdir -p /tmp/art /tmp/out
+          curl -fL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/PedrinSEP/begonia-pmos-wifi/actions/artifacts/17995428568/zip" \
+            -o /tmp/art/full.zip
+          unzip -q /tmp/art/full.zip "export/xiaomi-begonia.img" "export/boot.img" -d /tmp/art
+          simg2img /tmp/art/export/xiaomi-begonia.img /tmp/art/raw.img
+          rm -f /tmp/art/full.zip /tmp/art/export/xiaomi-begonia.img
+          cp /tmp/art/export/boot.img /tmp/out/boot.img
+          # Find offset of pmOS_root (partition 2)
+          START=$(parted -ms /tmp/art/raw.img unit B print | awk -F: '$1=="2"{gsub("B","",$2); print $2}')
+          echo "Partition 2 offset: $START"
+          mkdir -p /tmp/mnt
+          sudo mount -o ro,loop,offset="$START" /tmp/art/raw.img /tmp/mnt
+          ls -la /tmp/mnt/usr/lib/modules/
+          sudo tar -C /tmp/mnt/usr/lib -cf - modules | zstd -19 -T0 -o /tmp/out/modules.tar.zst
+          sudo cp /tmp/mnt/usr/libexec/mediatek-wifi.sh /tmp/out/ 2>/dev/null || true
+          sudo cp /tmp/mnt/usr/lib/systemd/system/mediatek-wifi.service /tmp/out/ 2>/dev/null || true
+          sudo chown -R "$USER:$USER" /tmp/out
+          sudo umount /tmp/mnt
+          ls -lh /tmp/out
+
+      - name: Upload tiny artifact (~25 MB)
+        uses: actions/upload-artifact@v4
+        with:
+          name: begonia-wifi-modules-only
+          path: /tmp/out/
+          retention-days: 7
