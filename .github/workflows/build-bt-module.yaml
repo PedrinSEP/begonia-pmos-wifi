@@ -1,0 +1,46 @@
+name: Build standalone bt_mtk_wmt.ko (fast ~3 min)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-bt:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc make flex bison libssl-dev libelf-dev bc zstd curl tar >/dev/null
+
+      - name: Fetch kernel 6.16.4 source & modules_prepare
+        run: |
+          set -euo pipefail
+          TAG="3a1ea7694219eb2fd513f0e630f2a882eab5c86f"
+          mkdir -p /tmp/ksrc
+          curl -fL "https://gitlab.nura.eco/minorum/linux/-/archive/${TAG}/linux-3a1ea769.tar.gz" -o /tmp/k.tar.gz
+          tar -xzf /tmp/k.tar.gz -C /tmp/ksrc --strip-components=1
+          cp bt-mtk-wmt/kernel.config /tmp/ksrc/.config
+          make -C /tmp/ksrc ARCH=arm64 olddefconfig
+          # Ensure exact vermagic "6.16.4 SMP preempt mod_unload aarch64"
+          sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=""/' /tmp/ksrc/.config
+          sed -i 's/^CONFIG_LOCALVERSION_AUTO=y/# CONFIG_LOCALVERSION_AUTO is not set/' /tmp/ksrc/.config
+          make -C /tmp/ksrc ARCH=arm64 -j"$(nproc)" modules_prepare
+
+      - name: Compile bt_mtk_wmt.ko (out-of-tree)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/bt-out
+          make -C /tmp/ksrc M="$PWD/bt-mtk-wmt" KDIR=/tmp/ksrc ARCH=arm64 -j"$(nproc)" modules
+          cp bt-mtk-wmt/bt_mtk_wmt.ko /tmp/bt-out/
+          modinfo /tmp/bt-out/bt_mtk_wmt.ko
+          zstd -19 -f /tmp/bt-out/bt_mtk_wmt.ko -o /tmp/bt-out/bt_mtk_wmt.ko.zst
+          ls -lh /tmp/bt-out/
+
+      - name: Upload tiny bt_mtk_wmt.ko artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bt-mtk-wmt-ko
+          path: /tmp/bt-out/
+          retention-days: 14
