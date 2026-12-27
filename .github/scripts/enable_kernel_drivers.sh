@@ -67,6 +67,9 @@ for line in \
   "CONFIG_BT_RFCOMM=m" \
   "CONFIG_BT_BNEP=m" \
   "CONFIG_BT_HCIBTUSB=m" \
+  "" \
+  "# MediaTek MT6359 fuel gauge (battery percentage)" \
+  "CONFIG_BATTERY_MT6359_FGADC=y" \
   ""; do
   echo "$line" >> "$KCONFIG"
 done

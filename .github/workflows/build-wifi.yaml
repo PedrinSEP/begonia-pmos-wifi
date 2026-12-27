@@ -799,3 +799,21 @@ jobs:
           name: pmos-begonia-wifi-6.16.4-cross-${{ github.event.inputs.cross }}
           path: artifacts/
           retention-days: 14
+
+      - name: Pack tiny modules + boot.img artifact
+        if: always()
+        run: |
+          mkdir -p tiny-out
+          cp -f artifacts/export/boot.img tiny-out/boot.img 2>/dev/null || cp -f artifacts/salvage/boot.img tiny-out/boot.img 2>/dev/null || true
+          if [ -d "$PMB_WORK/chroot_rootfs_xiaomi-begonia/usr/lib/modules" ]; then
+            sudo tar -C "$PMB_WORK/chroot_rootfs_xiaomi-begonia/usr/lib" -cf - modules | zstd -19 -T0 -o tiny-out/modules.tar.zst
+          fi
+          ls -lh tiny-out/
+
+      - name: Upload tiny (modules + boot.img)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: begonia-wifi-battery-tiny
+          path: tiny-out/
+          retention-days: 14

@@ -13,12 +13,12 @@ maintainer="Dinolek <git@dinolek.me>"
 _flavor="postmarketos-mediatek-mt6785"
 pkgname=linux-$_flavor
 pkgver=6.16.4
-pkgrel=1
+pkgrel=2
 pkgdesc="Mainline kernel fork for MT6785"
 arch="aarch64"
 _carch="arm64"
 
-url="https://gitlab.postmarketos.org/minorum/linux"
+url="https://gitlab.nura.eco/minorum/linux"
 license="GPL-2.0-only"
 options="
 	!strip
@@ -47,8 +47,11 @@ makedepends="
 _tag="3a1ea7694219eb2fd513f0e630f2a882eab5c86f"
 _config="config-$_flavor.$arch"
 source="
-	https://gitlab.postmarketos.org/minorum/linux/-/archive/$_tag/linux-3a1ea769.tar.gz
+	https://gitlab.nura.eco/minorum/linux/-/archive/$_tag/linux-3a1ea769.tar.gz
 	$_config
+	0001-power-supply-Add-MediaTek-MT6359-PMIC-fuel-gauge-dri.patch
+	0002-power-supply-mt6360_charger-Follow-the-USB-source-cu.patch
+	0004-arm64-dts-mediatek-mt6785-xiaomi-begonia-Add-the-bat.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -100,4 +103,7 @@ package() {
 sha512sums="
 	47ae3ae3d879fb1929ca5e74977688f9933c162324fab12f493a9f0fd813d7437eb8427fb4865b6513daca747b69874a5aa8d298989fc6409606399865e9a4fd  linux-3a1ea769.tar.gz
 	3a403015d0f2d56218793ebdeddd786efcad2a40d059d08cbc875dc42f8593ae3585b050195693eb10c3eaa24411d115b247ad651b65efe00df95aedab0271f0  config-postmarketos-mediatek-mt6785.aarch64
+	2b15b03e469f6d7385997dbc64c9fa1d7de775cf9e23faae7c042fe35a8f63ae76af2959d8ada939337f3541ac2f12b3ba6ce724e76430c3ceafca3a018f1f7e  0001-power-supply-Add-MediaTek-MT6359-PMIC-fuel-gauge-dri.patch
+	a9063770126dc3c337283c06730cbce3baf9ea88e5f77d5afcb2fde7fb29f8f5f81fd0eedaf9173dc69dad75184ca65a519ef5d63be4c77c9e407eac48637a94  0002-power-supply-mt6360_charger-Follow-the-USB-source-cu.patch
+	f60581dd95bbd9f50785ddb9ee271fc2d1d02c075266191eede34008c269062e3c5cf9b39ac81d6db49b367f2feafc412758605ac1c7187592641eacf888911e  0004-arm64-dts-mediatek-mt6785-xiaomi-begonia-Add-the-bat.patch
 "
