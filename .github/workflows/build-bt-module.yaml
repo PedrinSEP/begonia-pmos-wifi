@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/bt-out
-          make -C /tmp/ksrc M="$PWD/bt-mtk-wmt" KDIR=/tmp/ksrc ARCH=arm64 -j"$(nproc)" modules
+          make -C /tmp/ksrc M="$PWD/bt-mtk-wmt" KDIR=/tmp/ksrc ARCH=arm64 KBUILD_MODPOST_WARN=1 -j"$(nproc)" modules
           cp bt-mtk-wmt/bt_mtk_wmt.ko /tmp/bt-out/
           modinfo /tmp/bt-out/bt_mtk_wmt.ko
           zstd -19 -f /tmp/bt-out/bt_mtk_wmt.ko -o /tmp/bt-out/bt_mtk_wmt.ko.zst
