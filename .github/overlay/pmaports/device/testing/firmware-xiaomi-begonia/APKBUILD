@@ -41,8 +41,6 @@ touchscreen() {
 		"$subpkgdir/lib/firmware/novatek/"
 	install -Dm644 "$builddir/novatek/nt36672a_begonia_csot.bin.zst" -t \
 		"$subpkgdir/lib/firmware/novatek/"
-	cp -f "$subpkgdir/lib/firmware/novatek/nt36672a_begonia_tianma.bin.zst" \
-		"$subpkgdir/lib/firmware/novatek/nt36672a_begonia_csot.bin.zst"
 	install -Dm644 "$srcdir/10-touch-firmware.files" -t \
 		"$subpkgdir/usr/share/mkinitfs/files/"
 }

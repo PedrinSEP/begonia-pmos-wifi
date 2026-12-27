@@ -78,7 +78,7 @@ jobs:
 
       - name: Clone pmbootstrap
         run: |
-          git clone --depth=1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git
+          git clone --depth=1 https://gitlab.nura.eco/nura/pmbootstrap.git
           mkdir -p $HOME/.local/bin
           ln -sf $PWD/pmbootstrap/pmbootstrap.py $HOME/.local/bin/pmbootstrap
           echo $HOME/.local/bin >> $GITHUB_PATH
@@ -93,7 +93,7 @@ jobs:
           # avisar. Bumpar PMAPORTS_REF es el unico sitio a tocar.
           PMAPORTS_REF="e43b1c9324634a5e28f81ba93b86b030c9cebd6c"
           git init -q "$PMAPORTS_DIR"
-          git -C "$PMAPORTS_DIR" remote add origin https://gitlab.postmarketos.org/postmarketOS/pmaports.git
+          git -C "$PMAPORTS_DIR" remote add origin https://gitlab.nura.eco/nura/pmaports.git
           git -C "$PMAPORTS_DIR" fetch -q --depth=1 origin "$PMAPORTS_REF"
           # pmbootstrap lee literalmente `git show origin/main:channels.cfg`, asi
           # que un fetch por SHA no basta: deja HEAD detached y sin origin/main
@@ -177,7 +177,7 @@ jobs:
           printf '[pmbootstrap]\naports = %s\nwork = %s\ndevice = xiaomi-begonia\nkernel = stable\nui = plasma-mobile\nuser = joel\nextra_space = %s\nssh_keys = False\nsudo_timer = False\n\n[build_options]\ncross = %s\n' \
             "$PMAPORTS_DIR" "$PMB_WORK" "${{ github.event.inputs.extra_space }}" "$CROSS_CFG" > "$PMB_CONFIG"
           mkdir -p "$PMB_WORK/cache_git"
-          echo "8" > "$PMB_WORK/version"
+          echo "9" > "$PMB_WORK/version"
           ln -sfn "$PMAPORTS_DIR" "$PMB_WORK/cache_git/pmaports"
           cat "$PMB_CONFIG"
 
@@ -404,7 +404,7 @@ jobs:
             ls -l $D
             md5sum $D/nt36672a_begonia_csot.bin.zst $D/nt36672a_begonia_tianma.bin.zst
             test -s $D/nt36672a_begonia_tianma.bin.zst || { echo "FALTA el binario Tianma"; exit 1; }
-            test "$(md5sum $D/nt36672a_begonia_csot.bin.zst | cut -d" " -f1)" = 7d67c2e9167f1a630576c177c1b831f7 || {
+            test "$(md5sum $D/nt36672a_begonia_csot.bin.zst | cut -d" " -f1)" = 52f5e96f84fbdd6cbed2e98790a202df || {
               echo "FALLO: el nombre CSOT no contiene el binario Tianma (touch invertido)"; exit 1; }
             echo "OK: el nombre CSOT contiene el binario Tianma"
           '
@@ -769,7 +769,7 @@ jobs:
           else
             got=$(md5sum "$CSOT" | cut -d' ' -f1)
             echo "firmware csot en el initramfs: $got"
-            if [ "$got" != "7d67c2e9167f1a630576c177c1b831f7" ]; then
+            if [ "$got" != "52f5e96f84fbdd6cbed2e98790a202df" ]; then
               echo "::error::el initramfs lleva el binario CSOT: el tactil saldra invertido"
               missing=1
             else
