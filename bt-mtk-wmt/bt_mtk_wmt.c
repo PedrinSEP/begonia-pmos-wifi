@@ -160,6 +160,34 @@ static int bt_mtk_wmt_send_frame(struct hci_dev *hdev, struct sk_buff *skb)
 	if (!test_bit(BT_MTK_RUNNING, &data->flags))
 		return -ENODEV;
 
+	/*
+	 * MT6785 firmware rejects HCI_OP_READ_SYNC_TRAIN_PARAMS (0x0c77)
+	 * with Unknown Command (0x01), which aborts hci_init3_req().
+	 * Reply with a benign Command Complete so init finishes cleanly.
+	 */
+	if (pkt_type == HCI_COMMAND_PKT && skb->len >= 3) {
+		u16 opcode = skb->data[0] | ((u16)skb->data[1] << 8);
+		if (opcode == 0x0c77) {
+			/* Read Sync Train Params RP: status(1)+interval(2)+timeout(4)+service_data(1) */
+			static const u8 cc_0c77[] = {
+				0x0e, 0x0b,
+				0x01, 0x77, 0x0c,
+				0x00,
+				0x80, 0x00,
+				0x00, 0x00, 0x00, 0x00,
+				0x00,
+			};
+			struct sk_buff *ev = bt_skb_alloc(sizeof(cc_0c77), GFP_ATOMIC);
+			if (ev) {
+				hci_skb_pkt_type(ev) = HCI_EVENT_PKT;
+				skb_put_data(ev, cc_0c77, sizeof(cc_0c77));
+				hci_recv_frame(hdev, ev);
+			}
+			kfree_skb(skb);
+			return 0;
+		}
+	}
+
 	/* Prepend H4 packet indicator byte */
 	memcpy(skb_push(skb, 1), &pkt_type, 1);
 	len = skb->len;
