@@ -5,6 +5,11 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 
 ## [2026-12-28] — Áudio Speaker, IR Blaster, MT6359 P2/RCV, Mobile UX & Docs Bilíngues
 
+### Adicionado / Added (3ª rodada — instalado no aparelho sem emitir som)
+- **KDE Connect `26.08.3`:** instalado e em execução (`kdeconnectd`, ID `f030cbe526e143b4a3c76477dcc46ab2`) com regra persistente de firewall em `configs/nftables/51_kdeconnect.nft` (TCP/UDP `1714-1764`).
+- **6 módulos instalados em `/lib/modules/6.16.4/extra/` e carregados sem erro:** `mt6785_afe_begonia_mic` (`card 1: mt6785mic` em `enable_hw=0` seguro), `mt6359-accdet`, `lvts_thermal`, `auxadc_thermal`, `ov8856` e `ov02a10`. `0` unidades falhando.
+- **Mapa I2C de câmera extraído do DTBO stock (`/dev/sdc36`):** documentado em `docs/CAMERA-STATUS.md` / `.en.md` (`camera_main@1a`, `camera_sub@2d`, `camera_main_two@10`, `subpmic_ldo@64`).
+
 ### Adicionado / Added (2ª rodada — compilação offline no PC, sem alterar o aparelho)
 - **`scripts/`:** sincronizados em modo read-only todos os scripts do celular (`edge-back-daemon.py`, `edge-back-gesture.sh`, `android-back-gesture.py`, units systemd, KWin script `begonia-back-ctx`, `agy-rc-supervisor.sh`, `begonia-agy-rc.service` e `install-arm64-deb`).
 - **`audio-mt6785-mic/`:** driver experimental de captura `VUL12`/`UL1` (`enable_hw=0` seguro por padrão), compilado com sucesso no `6.16.4` (`109 KB`).

@@ -1,0 +1,6 @@
+table inet filter {
+	chain input {
+		tcp dport 1714-1764 accept comment "KDE Connect"
+		udp dport 1714-1764 accept comment "KDE Connect"
+	}
+}
