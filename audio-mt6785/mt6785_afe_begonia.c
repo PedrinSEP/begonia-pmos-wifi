@@ -345,6 +345,16 @@ static int mt6785_pcm_prepare(struct snd_pcm_substream *substream)
 	       (wlen ? (1 << DL1_HD_MODE_SFT) : 0);
 	writel(con0, afe->base + AFE_DL1_CON0);
 
+	/* Exact factory MT6785 24-bit crossbar setup (k419 mt6785-afe-pcm.c):
+	 *   AFE_MEMIF_CON0 (0x08cc): CPU_HD_ALIGN (BIT 1) = 0 (8_24 format for S32_LE)
+	 *   AFE_CONN_24BIT (0x0048) & AFE_CONN_24BIT_1 (0x0994) = 0xffffffff
+	 * Previously writing 0x006c (AFE_DL2_BASE_MSB) left I2S3/ADDA in 16-bit mode,
+	 * causing hard digital wrap/clipping above ~3 volume clicks on both HP & speaker!
+	 */
+	afe_update_bits(afe, 0x08cc, BIT(1), 0);
+	writel(0xffffffff, afe->base + 0x0048);
+	writel(0xffffffff, afe->base + 0x0994);
+
 	/* Route DL1 -> I2S3 (TFA9874 speaker) */
 	if (route_i2s3) {
 		/* Note: HD_EN (BIT 12) MUST stay 0 for TFA9874 to lock cleanly on MT6785 */
@@ -355,8 +365,6 @@ static int mt6785_pcm_prepare(struct snd_pcm_substream *substream)
 		writel(i2s3, afe->base + AFE_I2S_CON3);
 		afe_update_bits(afe, AFE_CONN0, BIT(I_DL1_CH1), BIT(I_DL1_CH1));
 		afe_update_bits(afe, AFE_CONN1, BIT(I_DL1_CH2), BIT(I_DL1_CH2));
-		/* Match 24-bit crossbar width for S32_LE playback */
-		afe_update_bits(afe, 0x006c, 0x3, wlen ? 0x3 : 0x0);
 	}
 
 	/* Route DL1 -> ADDA (MT6359 codec) */
