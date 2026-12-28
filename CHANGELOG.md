@@ -11,6 +11,8 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 - **IR Blaster (`/dev/lirc0`):** **100% confirmado em TV real (AOC Roku)** enviando `NECext` `Vol-` (`EA C7 10 EF`) → `Vol+` (`EA C7 0F F0`) a 38 kHz / 33% duty.
 - **KDE Connect ↔ Galaxy S23 Ultra:** pareado (`2aaf98eb58344710beb2ac3ade336503`) e **ping verificado**.
 - **UX confirmada:** fileira numérica **`1–0`** no teclado, **Chromium `0.81`** sem banner de sandbox e retorno **`mornye://`**.
+- **Barra de brilho (`configs/plasma-mobile/BrightnessItem.qml`):** corrigida corrida no cold boot (`plasmashell` iniciava antes do `plasma-powerdevil`, deixando `brightnessAvailable=false` e escondendo a barra). Adicionado retry leve de 2 s que desliga sozinho assim que o PowerDevil responde (zero ciclo de systemd).
+- **Wi-Fi (`wlan_gen4m`):** confirmado ao vivo que o RSSI atualiza normalmente (ex.: 5 GHz `5745 MHz` `77%` → 2,4 GHz `2462 MHz` `70%`, mantendo `good` no tema `breeze-dark`).
 - **Microfone (`audio-mt6785-mic` + `mt6359_begonia` `mic_en`, WIP):** ativado **`MTKAIF_PROTOCOL_2_CLK_P2`** (`0x0210`/`0x3900` no MT6359 e `0x80010000`/`0x39` no AP) + `MT6359_AUDIO_DIG_CFG` (`mtkaif_phase`, pois `0x30` estava fora de `0..42`). Ambos os canais **`L (AIN0)`** e **`R (AIN2)`** agora entregam amostras reais (`47.997 / 48.000` não-zeradas); falta calibração fina de fase + offset DC (`enable_hw=0` / `mic_en=0` por padrão seguro).
 
 ### Verificado ao vivo / Verified live (9ª rodada — Áudio 0–100% limpo, P2 automático, curva Android, ícone fone & notch/bordas curvas!)
