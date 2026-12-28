@@ -1,0 +1,11 @@
+[Unit]
+Description=Begonia CPU/GPU/IIO responsiveness tuning
+After=multi-user.target iio-sensor-proxy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/begonia-perf-tune.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
