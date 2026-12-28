@@ -5,6 +5,21 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 
 ## [2026-12-28] — Áudio Speaker, IR Blaster, MT6359 P2/RCV, Mobile UX & Docs Bilíngues
 
+### Verificado ao vivo / Verified live (12ª rodada — **Cheip OS + Android 13 (Waydroid) rodando ao vivo no Note 8 Pro!**)
+- **Cheip OS (`cheip-shell-aarch64` oficial `shell-dev`):**
+  - Subiu de primeira a **60 FPS** (`117,8 MB` RAM, `FemtoVG OpenGL` no `Mali-G76 Panfrost`, `1080×2340 @ 3x = 360×780`, encaixado no notch gota d'água!).
+  - **`devices/xiaomi-begonia/`** criado no clone local `~/cheip-os-study` (`device_check.py`: `ok`, `sh -n`, `visudo -cf` aprovados, com créditos GPLv3 a `cheipstudio-cmyk/cheip-os` e `sabbirbbs`/`xiaomi-beryllium`).
+  - **Wi-Fi scan corrigido:** regra Polkit `50-cheip-network.rules` (14 redes encontradas na hora fora de seat `logind` ativo).
+  - **Áudio PipeWire protegido:** `cheip-helper-begonia` mantém `/etc/asound.conf` intacto (no-op silencioso em `audio-route`).
+- **Android 13 (`LineageOS 20.0`, `2026`) via Waydroid — 100% FUNCIONAL:**
+  - `waydroid-container.service`: removida flag `-w` (incompatível com `waydroid 1.6.3`).
+  - `lxc 7.0.0` + `waydroid 1.6.3`: `mnt_extra` (WSLg) / `tmp` / `var` / `run` ajustados com `nodev,create=dir,optional 0 0`.
+  - `cheip-helper-begonia`: corrigido `response[-1]` (Android 10 de 2021, quebrava `APEX` e `surfaceflinger`) → **`response[0]`** (**Android 13 / LineageOS 20.0**, boot em **21 s**, `sys.boot_completed=1`, `Panfrost`).
+  - **Internet no Android:** criado `52_waydroid.nft` (DHCP 67, DNS 53, `forward` em `waydroid0`) → **`192.168.240.112`**, `ping 8.8.8.8` **`13,7 ms` / `0%` perda**.
+  - **Tela cheia nativa:** `persist.waydroid.multi_windows = false` e sem override de `width`/`height`/`density` → Android auto-negocia **`720×1504 @ 360 dpi`** (`SCALE=2` exato do `wl.rs`!).
+  - **Consumo combinado (Cheip OS + Android 13 juntos):** **`1,9 GB / 5,3 GB` (`2,7 GB` livres!)**.
+  - **Toolchain local pronto no PC:** `rustc 1.101.0` + `cargo` (`aarch64-unknown-linux-musl`) + `clang 18.1.3` + `lld` + `llvm`.
+
 ### Verificado ao vivo / Verified live (11ª rodada — Lockscreen swipe/PIN, diagnóstico `VUL12` & nota CheipOS)
 - **Tela de bloqueio (`configs/plasma-mobile/FlickContainer.qml`):**
   - Causa raiz de sumir com 1 toque: no C++ do `kscreenlocker` (`KSldApp::userActivity()`), `if (isGraceTime() || !m_requirePassword) unlock();` destrava em qualquer toque quando `RequirePassword=false`.
