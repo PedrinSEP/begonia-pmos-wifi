@@ -34,6 +34,7 @@
 #define MT6359_GPIO_DIR0		0x00c0
 #define MT6359_DCXO_CW12		0x07a8
 #define MT6359_AUD_TOP_CKPDN_CON0	0x230c
+#define MT6359_AUD_TOP_RST_CON0		0x2320
 #define MT6359_AFE_UL_DL_CON0		0x2388
 #define MT6359_AFE_DL_SRC2_CON0_L	0x238a
 #define MT6359_AUDIO_TOP_CON0		0x2396
@@ -44,6 +45,12 @@
 #define MT6359_AFE_SGEN_CFG1		0x23da
 #define MT6359_AFE_AUD_PAD_TOP		0x23e8
 #define MT6359_AFE_NCP_CFG0		0x24de
+#define MT6359_AFE_NCP_CFG2		0x24e2
+#define MT6359_AUDENC_ANA_CON16		0x2528
+#define MT6359_AUDENC_ANA_CON18		0x252c
+#define MT6359_AUDENC_ANA_CON19		0x252e
+#define MT6359_AUDENC_ANA_CON20		0x2530
+#define MT6359_AUDENC_ANA_CON21		0x2532
 #define MT6359_AUDENC_ANA_CON23		0x2536
 #define MT6359_AUDDEC_ANA_CON0		0x2588
 #define MT6359_AUDDEC_ANA_CON1		0x258a
@@ -59,6 +66,43 @@
 #define MT6359_ZCD_CON0			0x2608
 #define MT6359_ZCD_CON2			0x260c
 #define MT6359_ZCD_CON3			0x260e
+
+/* ACCDET EINT0 jack-detection registers (sound/soc/codecs/mt6359.h) */
+#define MT6359_ACCDET_CON1		0x268a
+#define MT6359_ACCDET_CON2		0x268c
+#define MT6359_ACCDET_CON3		0x268e
+#define MT6359_ACCDET_CON4		0x2690
+#define MT6359_ACCDET_CON5		0x2692
+#define MT6359_ACCDET_CON6		0x2694
+#define MT6359_ACCDET_CON14		0x26a4
+#define MT6359_ACCDET_CON15		0x26a6
+#define MT6359_ACCDET_CON18		0x26ac
+#define MT6359_ACCDET_CON19		0x26ae
+#define MT6359_ACCDET_CON20		0x26b0
+#define MT6359_ACCDET_CON25		0x26ba
+#define MT6359_ACCDET_CON26		0x26bc
+#define MT6359_ACCDET_CON27		0x26be
+
+#define RG_ACCDET_CK_PDN_SFT		0
+#define RG_ACCDET_RST_SFT		1
+#define RG_NCP_PDDIS_EN_SFT		0
+#define RG_EINT0CONFIGACCDET_SFT	11
+#define RG_EINT0HIRENB_SFT		12
+#define RG_EINT0EN_SFT			2
+#define ACCDET_SEQ_INIT_SFT		1
+#define ACCDET_EINT0_INVERTER_SW_EN_SFT	6
+#define ACCDET_EINT_M_PLUG_IN_NUM_SFT	12
+#define ACCDET_EINT0_STABLE_VAL		0x0027 /* DA|EINT0_EN|CMPEN|CEN */
+#define RG_ACCDET_MODE_ANA11_MODE2	0x008f
+#define ACCDET_EINT0_MEM_IN_SFT		6
+#define ACCDET_EINT0_MEM_IN_MASK	0x3
+#define ACCDET_EINT0_CUR_IN_SFT		2
+#define ACCDET_EINT0_CUR_IN_MASK	0x3
+#define ACCDET_EINT0_IRQ_SFT		2
+#define ACCDET_EINT0_IRQ_CLR_SFT	10
+#define M_PLUG_IN			0
+#define M_HP_PLUG_IN			2
+#define M_PLUG_OUT			3
 
 /* Gain indices (sound/soc/codecs/mt6359.h) */
 #define DL_GAIN_8DB			0
@@ -114,6 +158,7 @@ struct mt6359_begonia {
 	struct regmap *regmap;
 	struct regulator *vaud18;
 	bool vaud18_on;
+	bool accdet_on;
 	enum mt6359_mode mode;
 	int hp_gain;
 	int rcv_gain;
@@ -613,13 +658,197 @@ static const struct kernel_param_ops hp_gain_ops = {
 	.get = param_get_hp_gain,
 };
 
-static int hp_gain_param = 20; /* -12 dB default: clean headroom across 0-100% slider */
+static int hp_gain_param = 6; /* +2 dB: loud, clean S16_LE 0-100% slider */
 module_param_cb(hp_gain, &hp_gain_ops, &hp_gain_param, 0644);
 MODULE_PARM_DESC(hp_gain, "MT6359 HP gain index (0=+8dB, 8=0dB, 20=-12dB, 30=-22dB)");
 
 static int rcv_gain_param = DL_GAIN_0DB;
 module_param_named(rcv_gain, rcv_gain_param, int, 0644);
 MODULE_PARM_DESC(rcv_gain, "MT6359 RCV gain index (0=+8dB, 8=0dB, 30=-22dB)");
+
+static void accdet_eint0_init(bool on)
+{
+	struct regmap *rm = g_ctx.regmap;
+
+	if (!rm)
+		return;
+
+	if (!on) {
+		regmap_update_bits(rm, MT6359_ACCDET_CON1,
+				   BIT(ACCDET_EINT0_INVERTER_SW_EN_SFT), 0);
+		regmap_update_bits(rm, MT6359_ACCDET_CON20, 0x0100, 0);
+		regmap_update_bits(rm, MT6359_AUDENC_ANA_CON20,
+				   BIT(RG_EINT0EN_SFT), 0);
+		regmap_update_bits(rm, MT6359_AUDENC_ANA_CON18,
+				   BIT(RG_EINT0CONFIGACCDET_SFT) |
+				   BIT(RG_EINT0HIRENB_SFT), 0);
+		regmap_update_bits(rm, MT6359_AUD_TOP_CKPDN_CON0,
+				   BIT(RG_ACCDET_CK_PDN_SFT),
+				   BIT(RG_ACCDET_CK_PDN_SFT));
+		g_ctx.accdet_on = false;
+		pr_info("mt6359_begonia: ACCDET EINT0 disabled\n");
+		return;
+	}
+
+	/* Exact upstream mt6359-accdet.c init for begonia stock DTBO:
+	 * eint_detect_mode=4, eint_use_ext_res=4, mic_mode=2,
+	 * headset-mode-setting=<0x500 0x500 1 0x1f0 ... 4 1 5 3 3 7 0xe>
+	 */
+	regmap_update_bits(rm, MT6359_AUD_TOP_CKPDN_CON0,
+			   BIT(RG_ACCDET_CK_PDN_SFT), 0);
+	usleep_range(200, 300);
+
+	/* Sequence init + soft reset */
+	regmap_update_bits(rm, MT6359_ACCDET_CON1,
+			   BIT(ACCDET_SEQ_INIT_SFT), BIT(ACCDET_SEQ_INIT_SFT));
+	msleep(2);
+	regmap_update_bits(rm, MT6359_ACCDET_CON1,
+			   BIT(ACCDET_SEQ_INIT_SFT), 0);
+	msleep(1);
+
+	/* EINT debounces from stock DTBO */
+	regmap_write(rm, MT6359_ACCDET_CON14, 0x7335);
+	regmap_write(rm, MT6359_ACCDET_CON15, 0x000e);
+
+	regmap_update_bits(rm, MT6359_AUD_TOP_RST_CON0,
+			   BIT(RG_ACCDET_RST_SFT), BIT(RG_ACCDET_RST_SFT));
+	regmap_update_bits(rm, MT6359_AUD_TOP_RST_CON0,
+			   BIT(RG_ACCDET_RST_SFT), 0);
+
+	/* PWM timing */
+	regmap_write(rm, MT6359_ACCDET_CON3, 0x0500 - 1);
+	regmap_write(rm, MT6359_ACCDET_CON4, 0x0500 - 1);
+	regmap_write(rm, MT6359_ACCDET_CON5, (1 << 15) | 0x1f0);
+
+	/* DCC mode 2 (matches begonia stock accdet-mic-mode = 2) */
+	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON18,
+			   RG_ACCDET_MODE_ANA11_MODE2,
+			   RG_ACCDET_MODE_ANA11_MODE2);
+	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON19, 0x3 << 12, 0x3 << 12);
+
+	/* Analog EINT0 init (mode 4, 0.25uA current detect, ESD on) */
+	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON20,
+			   BIT(RG_EINT0EN_SFT), BIT(RG_EINT0EN_SFT));
+	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON21,
+			   BIT(8) | 0x3, BIT(8) | 0x3);
+	regmap_update_bits(rm, MT6359_AFE_NCP_CFG2,
+			   BIT(RG_NCP_PDDIS_EN_SFT), BIT(RG_NCP_PDDIS_EN_SFT));
+	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON19, 0xf << 4, 0);
+
+	/* Digital EINT0 HW mode init */
+	regmap_write(rm, MT6359_ACCDET_CON6, (4 << 4) | 1);
+	regmap_write(rm, MT6359_ACCDET_CON19, ACCDET_EINT0_STABLE_VAL);
+	regmap_update_bits(rm, MT6359_ACCDET_CON18,
+			   0x7 << ACCDET_EINT_M_PLUG_IN_NUM_SFT,
+			   BIT(ACCDET_EINT_M_PLUG_IN_NUM_SFT));
+	regmap_write(rm, MT6359_ACCDET_CON20, 0x0100);
+	regmap_update_bits(rm, MT6359_ACCDET_CON1, BIT(12), 0);
+	regmap_write(rm, MT6359_ACCDET_CON2, 0x0067);
+	regmap_update_bits(rm, MT6359_ACCDET_CON1,
+			   BIT(ACCDET_EINT0_INVERTER_SW_EN_SFT),
+			   BIT(ACCDET_EINT0_INVERTER_SW_EN_SFT));
+
+	/* Clear any stale EINT0 IRQ latch */
+	regmap_update_bits(rm, MT6359_ACCDET_CON18,
+			   BIT(ACCDET_EINT0_IRQ_CLR_SFT),
+			   BIT(ACCDET_EINT0_IRQ_CLR_SFT));
+	usleep_range(200, 300);
+	regmap_update_bits(rm, MT6359_ACCDET_CON18,
+			   BIT(ACCDET_EINT0_IRQ_CLR_SFT), 0);
+
+	g_ctx.accdet_on = true;
+	pr_info("mt6359_begonia: ACCDET EINT0 enabled (HW mode 4, ext_res=4)\n");
+}
+
+static int param_set_accdet_en(const char *val, const struct kernel_param *kp)
+{
+	bool en;
+	int ret = kstrtobool(val, &en);
+
+	if (ret)
+		return ret;
+	mutex_lock(&g_ctx.lock);
+	accdet_eint0_init(en);
+	mutex_unlock(&g_ctx.lock);
+	return 0;
+}
+
+static int param_get_accdet_en(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%d\n", g_ctx.accdet_on ? 1 : 0);
+}
+
+static const struct kernel_param_ops accdet_en_ops = {
+	.set = param_set_accdet_en,
+	.get = param_get_accdet_en,
+};
+module_param_cb(accdet_en, &accdet_en_ops, NULL, 0644);
+MODULE_PARM_DESC(accdet_en, "Enable MT6359 ACCDET EINT0 jack detection (0/1)");
+
+static int jack_invert;
+module_param(jack_invert, int, 0644);
+MODULE_PARM_DESC(jack_invert, "Invert jack_plugged polarity (0/1)");
+
+static int param_get_jack_raw(char *buf, const struct kernel_param *kp)
+{
+	struct regmap *rm = g_ctx.regmap;
+	unsigned int c1 = 0, c18 = 0, c20 = 0, c25 = 0, c26 = 0, c27 = 0;
+	unsigned int a18 = 0, a20 = 0, ck = 0;
+
+	if (!rm)
+		return sysfs_emit(buf, "uninit\n");
+	regmap_read(rm, MT6359_AUD_TOP_CKPDN_CON0, &ck);
+	regmap_read(rm, MT6359_AUDENC_ANA_CON18, &a18);
+	regmap_read(rm, MT6359_AUDENC_ANA_CON20, &a20);
+	regmap_read(rm, MT6359_ACCDET_CON1, &c1);
+	regmap_read(rm, MT6359_ACCDET_CON18, &c18);
+	regmap_read(rm, MT6359_ACCDET_CON20, &c20);
+	regmap_read(rm, MT6359_ACCDET_CON25, &c25);
+	regmap_read(rm, MT6359_ACCDET_CON26, &c26);
+	regmap_read(rm, MT6359_ACCDET_CON27, &c27);
+
+	return sysfs_emit(buf,
+		"ck=0x%04x a18=0x%04x a20=0x%04x c1=0x%04x c18=0x%04x c20=0x%04x c25=0x%04x c26=0x%04x c27=0x%04x mem=%u cur=%u sam=%u st=%u cmp=%u cmpm=%u\n",
+		ck, a18, a20, c1, c18, c20, c25, c26, c27,
+		(c26 >> ACCDET_EINT0_MEM_IN_SFT) & ACCDET_EINT0_MEM_IN_MASK,
+		(c26 >> ACCDET_EINT0_CUR_IN_SFT) & ACCDET_EINT0_CUR_IN_MASK,
+		(c26 >> 4) & 0x3,
+		(c26 >> 8) & 0x7,
+		(c26 >> 1) & 0x1,
+		c26 & 0x1);
+}
+
+static const struct kernel_param_ops jack_raw_ops = {
+	.get = param_get_jack_raw,
+};
+module_param_cb(jack_raw, &jack_raw_ops, NULL, 0444);
+MODULE_PARM_DESC(jack_raw, "Raw MT6359 ACCDET EINT0/EINT1 registers");
+
+static int param_get_jack_plugged(char *buf, const struct kernel_param *kp)
+{
+	unsigned int c26 = 0, cmp;
+	int plugged;
+
+	if (!g_ctx.regmap || !g_ctx.accdet_on)
+		return sysfs_emit(buf, "-1\n");
+
+	regmap_read(g_ctx.regmap, MT6359_ACCDET_CON26, &c26);
+	/* Verified live on xiaomi-begonia:
+	 *   P2 connected:    c26=0x2001 -> AD_EINT0CMPOUT (bit 1) = 0
+	 *   P2 disconnected: c26=0x2003 -> AD_EINT0CMPOUT (bit 1) = 1
+	 */
+	cmp = (c26 >> 1) & 0x1;
+	plugged = (cmp == 0) ? 1 : 0;
+	if (jack_invert)
+		plugged = !plugged;
+	return sysfs_emit(buf, "%d\n", plugged);
+}
+
+static const struct kernel_param_ops jack_plugged_ops = {
+	.get = param_get_jack_plugged,
+};
+module_param_cb(jack_plugged, &jack_plugged_ops, NULL, 0444);
+MODULE_PARM_DESC(jack_plugged, "3.5mm jack state: 1=plugged, 0=unplugged, -1=accdet off");
 
 static int __init mt6359_begonia_init(void)
 {
@@ -656,11 +885,18 @@ static int __init mt6359_begonia_init(void)
 	if (strcmp(initial_mode, "off") != 0)
 		param_set_mode(initial_mode, NULL);
 
+	mutex_lock(&g_ctx.lock);
+	accdet_eint0_init(true);
+	mutex_unlock(&g_ctx.lock);
+
 	return 0;
 }
 
 static void __exit mt6359_begonia_exit(void)
 {
+	mutex_lock(&g_ctx.lock);
+	accdet_eint0_init(false);
+	mutex_unlock(&g_ctx.lock);
 	apply_mode(MODE_OFF);
 	if (g_ctx.vaud18)
 		regulator_put(g_ctx.vaud18);

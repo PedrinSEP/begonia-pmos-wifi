@@ -1,0 +1,13 @@
+[Unit]
+Description=Xiaomi Begonia automatic 3.5mm headphone jack detector (MT6359 ACCDET EINT0)
+After=multi-user.target sound.target
+Wants=sound.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/begonia-jackd
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

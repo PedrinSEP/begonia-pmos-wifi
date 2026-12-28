@@ -1,0 +1,14 @@
+[Unit]
+Description=Xiaomi Begonia Android-style volume button curve daemon
+After=graphical-session.target sound.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/begonia-vold
+Environment=XDG_RUNTIME_DIR=/run/user/10000
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/10000/bus
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

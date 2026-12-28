@@ -1,0 +1,62 @@
+#!/bin/sh
+# Automatic 3.5mm headphone jack detector & router for xiaomi-begonia.
+# Uses live MT6359 ACCDET EINT0 comparator output (AD_EINT0CMPOUT via jack_plugged).
+#   1 = P2 connected    -> /usr/local/bin/begonia-audio-out hp
+#   0 = P2 disconnected -> /usr/local/bin/begonia-audio-out speaker
+set -u
+
+PARAM="/sys/module/mt6359_begonia/parameters/jack_plugged"
+SWITCH="/usr/local/bin/begonia-audio-out"
+STATE_FILE="/run/begonia-jack"
+
+modprobe mt6359_begonia 2>/dev/null || true
+
+# Wait for sysfs parameter to appear
+tries=0
+while [ ! -r "$PARAM" ] && [ "$tries" -lt 40 ]; do
+    sleep 0.5
+    tries=$((tries + 1))
+done
+[ -r "$PARAM" ] || { echo "begonia-jackd: $PARAM not found" >&2; exit 1; }
+
+write_state() {
+    printf '%s\n' "$1" > "$STATE_FILE.tmp" && chmod 0644 "$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
+}
+
+last=""
+cand=""
+count=0
+
+while true; do
+    cur="$(cat "$PARAM" 2>/dev/null || echo -1)"
+    case "$cur" in
+        0|1)
+            if [ "$cur" != "$last" ]; then
+                if [ "$cur" = "$cand" ]; then
+                    count=$((count + 1))
+                else
+                    cand="$cur"
+                    count=1
+                fi
+                # Require 2 consecutive matching samples (~0.5s debounce) on change;
+                # apply immediately on startup (last empty).
+                if [ -z "$last" ] || [ "$count" -ge 2 ]; then
+                    write_state "$cur"
+                    if [ "$cur" = "1" ]; then
+                        echo "begonia-jackd: P2 plugged -> hp"
+                        "$SWITCH" hp || true
+                    else
+                        echo "begonia-jackd: P2 unplugged -> speaker"
+                        "$SWITCH" speaker || true
+                    fi
+                    last="$cur"
+                    count=0
+                fi
+            else
+                cand="$cur"
+                count=0
+            fi
+            ;;
+    esac
+    sleep 0.25
+done

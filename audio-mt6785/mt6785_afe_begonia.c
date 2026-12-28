@@ -37,12 +37,24 @@ module_param(enable_hw, bool, 0444);
 MODULE_PARM_DESC(enable_hw, "Enable AFE MMIO/DMA access (default: true; set 0 for safe probe)");
 
 static bool route_i2s3 = true;
-module_param(route_i2s3, bool, 0644);
-MODULE_PARM_DESC(route_i2s3, "Route DL1 to I2S3 (TFA9874 speaker, default: true)");
-
 static bool route_adda = true;
-module_param(route_adda, bool, 0644);
-MODULE_PARM_DESC(route_adda, "Route DL1 to ADDA (MT6359 codec, default: true)");
+static bool i2s3_wlen32 = true; /* TFA9874 requires 64*fs BCLK (WLEN=1) even for S16_LE */
+module_param(i2s3_wlen32, bool, 0644);
+MODULE_PARM_DESC(i2s3_wlen32, "Force I2S3 WLEN=32-bit (64*fs BCLK) for TFA9874 clock lock");
+
+static struct mt6785_afe_card *g_afe;
+
+static int s32_hd_mode = 1; /* 1: hd=1/align=1 (24-in-32 MSB for S32_LE), 2: hd=2/align=0, 0: legacy hd=1/align=0 */
+module_param(s32_hd_mode, int, 0644);
+MODULE_PARM_DESC(s32_hd_mode, "DL1 S32_LE mode: 1=(hd=1,halign=1), 2=(hd=2,halign=0), 0=(legacy hd=1,halign=0)");
+
+static bool cpu_hd_align = true;
+module_param(cpu_hd_align, bool, 0644);
+MODULE_PARM_DESC(cpu_hd_align, "Set AFE_MEMIF_CON0 CPU_HD_ALIGN (bit 1) for S32_LE MSB alignment");
+
+static bool only_s16 = true;
+module_param(only_s16, bool, 0444);
+MODULE_PARM_DESC(only_s16, "Expose only S16_LE format to prevent S32_LE/8_24 +48dB shift clipping");
 
 struct mt6785_afe_card {
 	struct device *dev;
@@ -147,6 +159,76 @@ static inline void afe_update_bits(struct mt6785_afe_card *afe,
 	tmp = (tmp & ~mask) | (val & mask);
 	writel(tmp, afe->base + reg);
 }
+
+static void afe_apply_routes_live(struct mt6785_afe_card *afe)
+{
+	unsigned long flags;
+
+	if (!afe || !afe->hw_enabled || !afe->base)
+		return;
+
+	spin_lock_irqsave(&afe->lock, flags);
+	if (route_i2s3) {
+		afe_update_bits(afe, AFE_CONN0, BIT(I_DL1_CH1), BIT(I_DL1_CH1));
+		afe_update_bits(afe, AFE_CONN1, BIT(I_DL1_CH2), BIT(I_DL1_CH2));
+		if (afe->running)
+			afe_update_bits(afe, AFE_I2S_CON3, BIT(I2S_EN_SFT), BIT(I2S_EN_SFT));
+	} else {
+		afe_update_bits(afe, AFE_CONN0, BIT(I_DL1_CH1), 0);
+		afe_update_bits(afe, AFE_CONN1, BIT(I_DL1_CH2), 0);
+		afe_update_bits(afe, AFE_I2S_CON3, BIT(I2S_EN_SFT), 0);
+	}
+	if (route_adda) {
+		afe_update_bits(afe, AFE_CONN3, BIT(I_DL1_CH1), BIT(I_DL1_CH1));
+		afe_update_bits(afe, AFE_CONN4, BIT(I_DL1_CH2), BIT(I_DL1_CH2));
+		if (afe->running) {
+			afe_update_bits(afe, AFE_ADDA_UL_DL_CON0,
+					BIT(ADDA_AFE_ON_SFT) | BIT(AFE_ADDA_FIFO_AUTO_RST_SFT),
+					BIT(ADDA_AFE_ON_SFT) | BIT(AFE_ADDA_FIFO_AUTO_RST_SFT));
+			afe_update_bits(afe, AFE_ADDA_DL_SRC2_CON0,
+					BIT(DL_2_SRC_ON_TMP_CTL_PRE_SFT),
+					BIT(DL_2_SRC_ON_TMP_CTL_PRE_SFT));
+		}
+	} else {
+		afe_update_bits(afe, AFE_CONN3, BIT(I_DL1_CH1), 0);
+		afe_update_bits(afe, AFE_CONN4, BIT(I_DL1_CH2), 0);
+		afe_update_bits(afe, AFE_ADDA_DL_SRC2_CON0,
+				BIT(DL_2_SRC_ON_TMP_CTL_PRE_SFT), 0);
+	}
+	spin_unlock_irqrestore(&afe->lock, flags);
+}
+
+static int param_set_route_i2s3(const char *val, const struct kernel_param *kp)
+{
+	int ret = param_set_bool(val, kp);
+
+	if (!ret && g_afe)
+		afe_apply_routes_live(g_afe);
+	return ret;
+}
+
+static const struct kernel_param_ops route_i2s3_ops = {
+	.set = param_set_route_i2s3,
+	.get = param_get_bool,
+};
+module_param_cb(route_i2s3, &route_i2s3_ops, &route_i2s3, 0644);
+MODULE_PARM_DESC(route_i2s3, "Route DL1 to I2S3 (TFA9874 speaker, live hot-swap, default: true)");
+
+static int param_set_route_adda(const char *val, const struct kernel_param *kp)
+{
+	int ret = param_set_bool(val, kp);
+
+	if (!ret && g_afe)
+		afe_apply_routes_live(g_afe);
+	return ret;
+}
+
+static const struct kernel_param_ops route_adda_ops = {
+	.set = param_set_route_adda,
+	.get = param_get_bool,
+};
+module_param_cb(route_adda, &route_adda_ops, &route_adda, 0644);
+MODULE_PARM_DESC(route_adda, "Route DL1 to ADDA (MT6359 codec, live hot-swap, default: true)");
 
 static int afe_enable_clocks(struct mt6785_afe_card *afe)
 {
@@ -305,6 +387,8 @@ static int mt6785_pcm_open(struct snd_pcm_substream *substream)
 	struct mt6785_afe_card *afe = snd_pcm_substream_chip(substream);
 
 	substream->runtime->hw = mt6785_pcm_hw;
+	if (only_s16)
+		substream->runtime->hw.formats = SNDRV_PCM_FMTBIT_S16_LE;
 	afe->substream = substream;
 	return 0;
 }
@@ -338,11 +422,27 @@ static int mt6785_pcm_prepare(struct snd_pcm_substream *substream)
 	writel(lower_32_bits(end), afe->base + AFE_DL1_END);
 	writel(upper_32_bits(end), afe->base + AFE_DL1_END_MSB);
 
+	u32 hd_audio = 0, hd_align = 0;
+
+	if (wlen) {
+		if (s32_hd_mode == 2) {
+			hd_audio = 2;
+			hd_align = 0;
+		} else if (s32_hd_mode == 1) {
+			hd_audio = 1;
+			hd_align = 1;
+		} else {
+			hd_audio = 1;
+			hd_align = 0;
+		}
+	}
+
 	con0 = (fs << DL1_MODE_SFT) |
 	       (0x3 << DL1_MINLEN_SFT) |
 	       (0x3 << DL1_PBUF_SIZE_SFT) |
 	       (1 << DL1_NORMAL_MODE_SFT) |
-	       (wlen ? (1 << DL1_HD_MODE_SFT) : 0);
+	       (hd_align ? BIT(4) : 0) | /* DL1_HALIGN */
+	       (hd_audio & 0x3);         /* DL1_HD_MODE [1:0] */
 	writel(con0, afe->base + AFE_DL1_CON0);
 
 	/* Exact factory MT6785 24-bit crossbar setup (k419 mt6785-afe-pcm.c):
@@ -351,24 +451,27 @@ static int mt6785_pcm_prepare(struct snd_pcm_substream *substream)
 	 * Previously writing 0x006c (AFE_DL2_BASE_MSB) left I2S3/ADDA in 16-bit mode,
 	 * causing hard digital wrap/clipping above ~3 volume clicks on both HP & speaker!
 	 */
-	afe_update_bits(afe, 0x08cc, BIT(1), 0);
+	afe_update_bits(afe, 0x08cc, BIT(1), (wlen && cpu_hd_align) ? BIT(1) : 0);
 	writel(0xffffffff, afe->base + 0x0048);
 	writel(0xffffffff, afe->base + 0x0994);
 
-	/* Route DL1 -> I2S3 (TFA9874 speaker) */
-	if (route_i2s3) {
-		/* Note: HD_EN (BIT 12) MUST stay 0 for TFA9874 to lock cleanly on MT6785 */
+	/* Route DL1 -> I2S3 (TFA9874 speaker). Always prepare I2S3 config so
+	 * live hot-swap (hp -> speaker mid-stream) locks TFA9874 immediately.
+	 * Note: HD_EN (BIT 12) MUST stay 0; WLEN=1 (64*fs BCLK) keeps TFA9874 locked.
+	 */
+	{
+		u32 i2s3_wlen = (wlen || i2s3_wlen32) ? 1 : 0;
 		u32 i2s3 = (fs << I2S4_OUT_MODE_SFT) |
 			   BIT(17) | /* I2S_ONOFF_NOT_RESET_CK_ENABLE */
 			   (1 << I2S4_FMT_SFT) |
-			   (wlen << I2S4_WLEN_SFT);
+			   (i2s3_wlen << I2S4_WLEN_SFT);
 		writel(i2s3, afe->base + AFE_I2S_CON3);
-		afe_update_bits(afe, AFE_CONN0, BIT(I_DL1_CH1), BIT(I_DL1_CH1));
-		afe_update_bits(afe, AFE_CONN1, BIT(I_DL1_CH2), BIT(I_DL1_CH2));
+		afe_update_bits(afe, AFE_CONN0, BIT(I_DL1_CH1), route_i2s3 ? BIT(I_DL1_CH1) : 0);
+		afe_update_bits(afe, AFE_CONN1, BIT(I_DL1_CH2), route_i2s3 ? BIT(I_DL1_CH2) : 0);
 	}
 
-	/* Route DL1 -> ADDA (MT6359 codec) */
-	if (route_adda) {
+	/* Route DL1 -> ADDA (MT6359 codec). Always prepare ADDA config for live hot-swap. */
+	{
 		u32 adda_con0 = (rate_to_adda_fs(rt->rate) << DL_2_INPUT_MODE_CTL_SFT) |
 				(0x3 << DL_2_OUTPUT_SEL_CTL_SFT) |
 				BIT(DL_2_MUTE_CH1_OFF_CTL_PRE_SFT) |
@@ -379,8 +482,8 @@ static int mt6785_pcm_prepare(struct snd_pcm_substream *substream)
 		writel(adda_con0, afe->base + AFE_ADDA_DL_SRC2_CON0);
 		writel(0xf74f << DL_2_GAIN_CTL_PRE_SFT,
 		       afe->base + AFE_ADDA_DL_SRC2_CON1);
-		afe_update_bits(afe, AFE_CONN3, BIT(I_DL1_CH1), BIT(I_DL1_CH1));
-		afe_update_bits(afe, AFE_CONN4, BIT(I_DL1_CH2), BIT(I_DL1_CH2));
+		afe_update_bits(afe, AFE_CONN3, BIT(I_DL1_CH1), route_adda ? BIT(I_DL1_CH1) : 0);
+		afe_update_bits(afe, AFE_CONN4, BIT(I_DL1_CH2), route_adda ? BIT(I_DL1_CH2) : 0);
 	}
 
 	/* Configure IRQ0 period counter */
@@ -395,6 +498,13 @@ static int mt6785_pcm_prepare(struct snd_pcm_substream *substream)
 						       rt->rate ? rt->rate : 48000)));
 	afe->irq_hits = 0;
 	afe->poll_hits = 0;
+	dev_info(afe->dev,
+		 "prepare: fmt=%s width=%d rate=%u con0=%#x i2s3=%#x conn24=%#x/%#x memif0=%#x\n",
+		 snd_pcm_format_name(rt->format), snd_pcm_format_width(rt->format),
+		 rt->rate, readl(afe->base + AFE_DL1_CON0),
+		 readl(afe->base + AFE_I2S_CON3),
+		 readl(afe->base + 0x0048), readl(afe->base + 0x0994),
+		 readl(afe->base + 0x08cc));
 	return 0;
 }
 
@@ -520,6 +630,7 @@ static int mt6785_afe_probe(struct platform_device *pdev)
 	afe->card = card;
 	spin_lock_init(&afe->lock);
 	platform_set_drvdata(pdev, afe);
+	g_afe = afe;
 
 	strscpy(card->driver, "mt6785-afe", sizeof(card->driver));
 	strscpy(card->shortname, "Begonia MT6785 Audio", sizeof(card->shortname));
@@ -669,6 +780,8 @@ static void mt6785_afe_remove(struct platform_device *pdev)
 	if (!IS_ERR_OR_NULL(afe->clk_infra_26m)) clk_put(afe->clk_infra_26m);
 	if (!IS_ERR_OR_NULL(afe->clk_infra_aud)) clk_put(afe->clk_infra_aud);
 
+	if (g_afe == afe)
+		g_afe = NULL;
 	snd_card_free(afe->card);
 }
 

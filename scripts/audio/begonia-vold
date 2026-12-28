@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Hardware volume key listener for xiaomi-begonia (mt6779-keypad /dev/input/event0).
+
+mt6779-keypad does not set EV_REP, so kernel autorepeat never fires when holding
+Volume Up/Down. This daemon implements smooth userspace hold-to-repeat:
+  - Immediate single step on key press (value=1)
+  - Continuous repeat every 0.08s after holding for 0.38s
+  - Stops immediately on key release (value=0)
+"""
+import glob
+import os
+import select
+import struct
+import subprocess
+import sys
+import time
+
+EV_KEY = 1
+KEY_VOLUMEDOWN = 114
+KEY_VOLUMEUP = 115
+EVENT_FMT = "llHHi"
+EVENT_SIZE = struct.calcsize(EVENT_FMT)
+
+INITIAL_DELAY = 0.38
+REPEAT_INTERVAL = 0.08
+
+
+def find_keypad():
+    for path in sorted(glob.glob("/sys/class/input/event*/device/name")):
+        try:
+            name = open(path).read().strip()
+        except OSError:
+            continue
+        if "mt6779-keypad" in name:
+            ev = path.split("/")[4]
+            return f"/dev/input/{ev}"
+    return "/dev/input/event0"
+
+
+def trigger_vol(code):
+    cmd = "up" if code == KEY_VOLUMEUP else "down"
+    subprocess.run(["/usr/local/bin/begonia-vol", cmd], check=False)
+
+
+def main():
+    dev = find_keypad()
+    print(f"begonia-vold: listening on {dev} (hold-to-repeat enabled)", flush=True)
+    held_code = None
+    next_repeat = 0.0
+
+    with open(dev, "rb", buffering=0) as f:
+        fd = f.fileno()
+        while True:
+            now = time.monotonic()
+            timeout = max(0.0, next_repeat - now) if held_code is not None else None
+            rlist, _, _ = select.select([fd], [], [], timeout)
+
+            if not rlist:
+                # Hold timeout fired -> repeat step
+                if held_code is not None:
+                    trigger_vol(held_code)
+                    next_repeat = time.monotonic() + REPEAT_INTERVAL
+                continue
+
+            data = os.read(fd, EVENT_SIZE * 8)
+            if not data:
+                break
+            for off in range(0, len(data) - (len(data) % EVENT_SIZE), EVENT_SIZE):
+                _, _, ev_type, code, value = struct.unpack_from(EVENT_FMT, data, off)
+                if ev_type != EV_KEY or code not in (KEY_VOLUMEUP, KEY_VOLUMEDOWN):
+                    continue
+                if value == 1:
+                    held_code = code
+                    trigger_vol(code)
+                    next_repeat = time.monotonic() + INITIAL_DELAY
+                elif value == 0:
+                    if held_code == code:
+                        held_code = None
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(0)

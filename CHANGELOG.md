@@ -5,6 +5,18 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 
 ## [2026-12-28] — Áudio Speaker, IR Blaster, MT6359 P2/RCV, Mobile UX & Docs Bilíngues
 
+### Verificado ao vivo / Verified live (9ª rodada — Áudio 0–100% limpo, P2 automático, curva Android, ícone fone & notch/bordas curvas!)
+- **`audio-mt6785/mt6785_afe_begonia.c`:**
+  - Causa raiz da distorção acima do 3º–4º clique em **ambos** (falante e fone P2): o `mt6785-afe-pcm.c` de fábrica **não** seta `memif_32bit_supported`, e o PipeWire negociava `S32_LE` (MSB) enquanto o AFE operava em `8_24` (LSB, +48 dB de overflow digital).
+  - Fix: **`only_s16=1`** (16-bit/48 kHz nativo limpo de 0% a 100%), **`i2s3_wlen32=1`** (mantém BCLK 64fs pro PLL do `TFA9874` travar mesmo em `S16_LE`), **hot-swap ao vivo** nos parâmetros `route_i2s3`/`route_adda` (troca sem parar a música) e `AFE_CONN_24BIT` (`0x0048`/`0x0994`) corretos.
+- **`mt6359-begonia/mt6359_begonia.c`:**
+  - Adicionada detecção real de fone P2 via **ACCDET EINT0** (sem regravar DTB): leitura ao vivo de `AD_EINT0CMPOUT` (`MT6359_ACCDET_CON26` bit 1: `0x2001` `cmp=0` plugado, `0x2003` `cmp=1` desplugado) em `jack_plugged`/`jack_raw`.
+  - Ganho padrão do fone ajustado para **`hp_gain=6` (`+2 dB`)**.
+- **`scripts/audio/begonia-jackd` + `.service` + `begonia-audio-out`:** serviço automático (~900 KB RAM, debounce 0,5 s) que alterna instantaneamente entre `hp` e `speaker` e mantém `/run/begonia-jack`.
+- **`configs/plasma-mobile/AudioInfo.qml` + `configs/audio/begonia-audio.conf`:** barra superior do Plasma Mobile exibe **`audio-headphones-symbolic`** automaticamente quando o fone P2 está plugado (via `QML_XHR_ALLOW_FILE_READ=1`) e volta ao ícone de alto-falante ao desplugar.
+- **`scripts/audio/begonia-vol` + `begonia-vold` + `.service`:** curva perceptual estilo Android de **14 passos (~3 dB cada)**: `Mudo (0%) ↔ 20% (-42 dB) → 23 → 26 → 29 → 33 → 37 → 42 → 47 → 53 → 60 → 68 → 77 → 88 → 100% (0 dB)` + **hold-to-repeat** em userspace (`0,38 s` delay, `0,08 s` repeat — já que `mt6779-keypad` não expõe `EV_REP`) e OSD nativo (`osdService.volumeChanged`). `kmix` `increase_volume`/`decrease_volume` desvinculados ao vivo.
+- **`configs/plasma-mobile/xiaomi,begonia.conf`:** preset oficial KDE Plasma Mobile (`/usr/share/plasma-mobile-device-presets/xiaomi,begonia.conf`, auto-detectado pelo `plasma-mobile-envmanager`): `statusBarHeight=84`, `leftPadding=32`, `rightPadding=32`, `centerSpacing=120` (px físicos) — limpa o notch gota d'água e os cantos curvos do `begonia` em **todo o sistema**.
+
 ### Verificado ao vivo / Verified live (8ª rodada — Fones P2 `HPL`/`HPR` FUNCIONANDO!)
 - **`mt6359_begonia` (`mode=hp`):** **áudio real confirmado nos fones P2 (3.5 mm)** via `MTKAIF` (`GPIO189..194 MODE 1`) -> `MT6359`!
 - **`scripts/audio/begonia-audio-out`:** utilitário instantâneo para alternar entre `speaker`, `hp`, `rcv` e `both` (mutando `TFA9874` `0x00=0x0001` e desligando `route_i2s3` no modo fone/earpiece para não tocar juntos!).

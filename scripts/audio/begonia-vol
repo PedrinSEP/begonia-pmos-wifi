@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Android-style 14-step perceptual volume control for xiaomi-begonia.
+
+PipeWire uses a cubic curve (dB = 60 * log10(pct/100)):
+  - 5%  = -78 dB (inaudible)
+  - 10% = -60 dB (barely audible)
+  - 20% = -42 dB (first comfortable audible step on begonia P2 & speaker)
+  - 100% = 0 dB  (max clean output)
+
+This helper jumps directly across ~3 dB perceptual steps from Mute -> 20% -> 100%
+and shows the native KDE Plasma Mobile volume OSD.
+Usage: begonia-vol up|down|mute|get
+"""
+import math
+import os
+import re
+import subprocess
+import sys
+
+STEPS = [0, 20, 23, 26, 29, 33, 37, 42, 47, 53, 60, 68, 77, 88, 100]
+
+ENV = os.environ.copy()
+ENV.setdefault("XDG_RUNTIME_DIR", "/run/user/10000")
+ENV.setdefault("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/10000/bus")
+
+
+def run(cmd):
+    return subprocess.run(cmd, env=ENV, capture_output=True, text=True)
+
+
+def get_state():
+    r = run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"])
+    m = re.search(r"(\d+)%", r.stdout)
+    pct = int(m.group(1)) if m else 0
+    rm = run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"])
+    muted = "yes" in rm.stdout.lower()
+    return pct, muted
+
+
+def show_osd(pct, max_pct=100):
+    run([
+        "gdbus", "call", "--session",
+        "--dest", "org.kde.plasmashell",
+        "--object-path", "/org/kde/osdService",
+        "--method", "org.kde.osdService.volumeChanged",
+        str(int(pct)), str(int(max_pct)),
+    ])
+
+
+def set_vol(pct):
+    if pct <= 0:
+        run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "0%"])
+        run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1"])
+        show_osd(0)
+        return
+    run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
+    run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"])
+    show_osd(pct)
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: begonia-vol up|down|mute|get", file=sys.stderr)
+        sys.exit(1)
+
+    cmd = sys.argv[1]
+    pct, muted = get_state()
+
+    if cmd == "get":
+        print(f"{pct}% {'MUTED' if muted else 'ON'}")
+        return
+    if cmd == "mute":
+        if muted:
+            target = pct if pct >= 20 else 20
+            set_vol(target)
+        else:
+            run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1"])
+            show_osd(0)
+        return
+    if cmd == "up":
+        if muted or pct <= 0:
+            set_vol(STEPS[1])
+            return
+        nxt = next((s for s in STEPS if s > pct), STEPS[-1])
+        set_vol(nxt)
+        return
+    if cmd == "down":
+        if muted or pct <= STEPS[1]:
+            set_vol(0)
+            return
+        prev = next((s for s in reversed(STEPS) if s < pct), 0)
+        set_vol(prev)
+        return
+
+    print(f"Unknown command: {cmd}", file=sys.stderr)
+    sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

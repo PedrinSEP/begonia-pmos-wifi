@@ -29,6 +29,7 @@ case "$MODE" in
         echo 0 > /sys/module/mt6785_afe_begonia/parameters/route_i2s3
         echo 0 > /sys/module/tfa9874_begonia/parameters/always_on
         tfa_write 0x00 0x00 0x01
+        echo 1 > /sys/module/mt6785_afe_begonia/parameters/route_adda
         echo hp > /sys/module/mt6359_begonia/parameters/mode
         echo "Output: HEADPHONES 3.5mm (MT6359 HPL/HPR)"
         ;;
@@ -36,6 +37,7 @@ case "$MODE" in
         echo 0 > /sys/module/mt6785_afe_begonia/parameters/route_i2s3
         echo 0 > /sys/module/tfa9874_begonia/parameters/always_on
         tfa_write 0x00 0x00 0x01
+        echo 1 > /sys/module/mt6785_afe_begonia/parameters/route_adda
         echo rcv > /sys/module/mt6359_begonia/parameters/mode
         echo "Output: EARPIECE (MT6359 RCV)"
         ;;

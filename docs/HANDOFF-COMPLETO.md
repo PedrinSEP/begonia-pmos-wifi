@@ -37,7 +37,8 @@ Este documento reúne **todas as descobertas de hardware, soluções verificadas
 2. **Árvore de clock `APLL2` ausente + divisor errado (`div3` arredondando para `17`):**
    - Fix: habilitar a cadeia completa `apll2` (`196608001 Hz`) -> `top_audio2` -> `top_audio_eng2` (`apll2_d8 = 24576000 Hz`) -> `top_apll_i2s3` -> `top_apll12_div3` (`12288001 Hz`, **pedindo `12289000` Hz ao CCF para arredondar para divisor `16`**) + `aud_24m`, `aud_apll2_tuner`, `aud_dac_predis`, `aud_conn_i2s`.
 3. **`HD_EN = 1` impedia o `TFA9874` de travar no I2S3:**
-   - Fix: limpar `BIT(12)` (`HD_EN = 0`) em `AFE_I2S_CON3` -> `0x00020a0b` para `S32_LE`, e setar `AFE_CONN_24BIT` (`0x006c`) `|= 0x3`.
+   - Fix: limpar `BIT(12)` (`HD_EN = 0`) em `AFE_I2S_CON3`, manter **`i2s3_wlen32 = 1`** (BCLK 64fs pro PLL do `TFA9874`) e usar `AFE_CONN_24BIT` (`0x0048`) / `AFE_CONN_24BIT_1` (`0x0994`) = `0xffffffff`.
+   - **Saturação acima do 3º–4º clique (falante & P2):** o `mt6785-afe-pcm.c` de fábrica **não** seta `memif_32bit_supported`; o PipeWire enviava `S32_LE` (MSB) em modo `8_24` (LSB, +48 dB). Fix: **`only_s16 = 1`** (16-bit/48 kHz nativo, limpo de 0% a 100%) + hot-swap ao vivo em `route_i2s3`/`route_adda`.
 4. **Deadlock/reboot ao parar `speaker-test`:**
    - Causa: `hrtimer_cancel()` chamado dentro de `spin_lock_irqsave()`.
    - Fix: usar `hrtimer_try_to_cancel()` dentro do lock e `hrtimer_cancel()` somente em `mt6785_pcm_close()`.
