@@ -588,9 +588,34 @@ static char initial_mode[16] = "off";
 module_param_string(init_mode, initial_mode, sizeof(initial_mode), 0444);
 MODULE_PARM_DESC(init_mode, "Initial mode on probe (default: off)");
 
-static int hp_gain_param = DL_GAIN_0DB;
-module_param_named(hp_gain, hp_gain_param, int, 0644);
-MODULE_PARM_DESC(hp_gain, "MT6359 HP gain index (0=+8dB, 8=0dB, 30=-22dB)");
+static int param_set_hp_gain(const char *val, const struct kernel_param *kp)
+{
+	int g, ret = kstrtoint(val, 0, &g);
+
+	if (ret || !valid_gain(g))
+		return ret ? ret : -EINVAL;
+	mutex_lock(&g_ctx.lock);
+	g_ctx.hp_gain = g;
+	if (g_ctx.regmap && (g_ctx.mode == MODE_HP || g_ctx.mode == MODE_HP_SGEN))
+		regmap_update_bits(g_ctx.regmap, MT6359_ZCD_CON2,
+				   0x0fff, DL_GAIN_REG(g));
+	mutex_unlock(&g_ctx.lock);
+	return 0;
+}
+
+static int param_get_hp_gain(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%d\n", g_ctx.hp_gain);
+}
+
+static const struct kernel_param_ops hp_gain_ops = {
+	.set = param_set_hp_gain,
+	.get = param_get_hp_gain,
+};
+
+static int hp_gain_param = 20; /* -12 dB default: clean headroom across 0-100% slider */
+module_param_cb(hp_gain, &hp_gain_ops, &hp_gain_param, 0644);
+MODULE_PARM_DESC(hp_gain, "MT6359 HP gain index (0=+8dB, 8=0dB, 20=-12dB, 30=-22dB)");
 
 static int rcv_gain_param = DL_GAIN_0DB;
 module_param_named(rcv_gain, rcv_gain_param, int, 0644);
