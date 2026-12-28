@@ -1,0 +1,53 @@
+#!/bin/sh
+# Switch active audio output on xiaomi-begonia between speaker, 3.5mm headphones, earpiece, or both.
+# Usage: sudo begonia-audio-out speaker|hp|rcv|both
+set -eu
+
+MODE="${1:-}"
+tfa_write() {
+    python3 - "$1" "$2" "$3" << 'PY'
+import fcntl, os, sys
+reg, hi, lo = int(sys.argv[1], 0), int(sys.argv[2], 0), int(sys.argv[3], 0)
+fd = os.open("/dev/i2c-0", os.O_RDWR)
+fcntl.ioctl(fd, 0x0706, 0x34)
+os.write(fd, bytes([reg, hi, lo]))
+os.close(fd)
+PY
+}
+
+modprobe mt6359_begonia 2>/dev/null || true
+
+case "$MODE" in
+    speaker)
+        echo off > /sys/module/mt6359_begonia/parameters/mode
+        echo 1 > /sys/module/mt6785_afe_begonia/parameters/route_i2s3
+        echo 1 > /sys/module/tfa9874_begonia/parameters/always_on
+        tfa_write 0x00 0x00 0x18
+        echo "Output: SPEAKER (TFA9874)"
+        ;;
+    hp)
+        echo 0 > /sys/module/mt6785_afe_begonia/parameters/route_i2s3
+        echo 0 > /sys/module/tfa9874_begonia/parameters/always_on
+        tfa_write 0x00 0x00 0x01
+        echo hp > /sys/module/mt6359_begonia/parameters/mode
+        echo "Output: HEADPHONES 3.5mm (MT6359 HPL/HPR)"
+        ;;
+    rcv)
+        echo 0 > /sys/module/mt6785_afe_begonia/parameters/route_i2s3
+        echo 0 > /sys/module/tfa9874_begonia/parameters/always_on
+        tfa_write 0x00 0x00 0x01
+        echo rcv > /sys/module/mt6359_begonia/parameters/mode
+        echo "Output: EARPIECE (MT6359 RCV)"
+        ;;
+    both)
+        echo 1 > /sys/module/mt6785_afe_begonia/parameters/route_i2s3
+        echo 1 > /sys/module/tfa9874_begonia/parameters/always_on
+        tfa_write 0x00 0x00 0x18
+        echo hp > /sys/module/mt6359_begonia/parameters/mode
+        echo "Output: BOTH (Speaker + Headphones)"
+        ;;
+    *)
+        echo "Usage: $0 speaker|hp|rcv|both" >&2
+        exit 1
+        ;;
+esac

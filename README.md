@@ -19,7 +19,7 @@ Projeto comunitário para rodar **postmarketOS edge (kernel mainline `6.16.4`)**
 | **Alto-falante (Speaker)** | ✅ Funcionando | `mt6785_afe_begonia.ko` + `tfa9874_begonia.ko` | Som cristalino confirmado ao vivo; persiste em cold reboot |
 | **IR Blaster (controle remoto)** | ✅ Funcionando | `pwm-mediatek` + `pwm-ir-tx` (`GPIO 26` / `PWM_0`) | `/dev/lirc0` auto-carregado; burst 38 kHz testado |
 | **Bateria & USB-C** | ⚠️ Parcial | `mt6359-fgadc` + `mt6360-chg` / `tcpm` | Carrega normal (`Charging`); `upower` às vezes mostra `discharging` por sinal invertido em `current_now` |
-| **Fones P2 (`HPL`/`HPR`) e Earpiece (`RCV`)** | 🧪 Registradores OK | `mt6359_begonia.ko` | Liga/desliga limpo no PMIC `MT6359` (`0 dB`), aguardando teste físico de som |
+| **Fones P2 (`HPL`/`HPR`)** | ✅ Funcionando! | `mt6359_begonia.ko` + `begonia-audio-out hp` | **Som real confirmado no P2!** Earpiece (`rcv`) pronto para teste; falta `accdet` no DT para troca automática |
 | **Microfones (`AIN0`/`AIN2`)** | 🧪 Compilado (PC) | `audio-mt6785-mic/mt6785_afe_begonia_mic.c` | `VUL12` + `AFE_CONN21/22` + `IRQ1` compilado (`enable_hw=0` seguro); falta instalar/testar no aparelho |
 | **Detecção de fone (ACCDET)** | 🧪 Compilado (PC) | `mt6359-accdet.ko.zst` (de `ksrc`) | Compilado com sucesso no `6.16.4`; falta wiring DT e teste físico |
 | **Sensores térmicos** | 🧪 Compilado (PC) | `lvts_thermal.ko.zst` + `auxadc_thermal.ko.zst` | `6.16.4` já possui `mediatek,mt6785-lvts` nativo; pronto para teste |

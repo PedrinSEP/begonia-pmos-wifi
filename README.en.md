@@ -19,7 +19,7 @@ Community project running **postmarketOS edge (mainline kernel `6.16.4`)** on th
 | **Speaker** | ✅ Working | `mt6785_afe_begonia.ko` + `tfa9874_begonia.ko` | Crystal-clear audio confirmed live; persists across cold reboot |
 | **IR Blaster** | ✅ Working | `pwm-mediatek` + `pwm-ir-tx` (`GPIO 26` / `PWM_0`) | `/dev/lirc0` auto-loads on boot; 38 kHz burst tested |
 | **Battery & USB-C** | ⚠️ Partial | `mt6359-fgadc` + `mt6360-chg` / `tcpm` | Charges normally (`Charging`); `upower` may report `discharging` due to negative `current_now` sign |
-| **3.5mm Jack (`HPL`/`HPR`) & Earpiece (`RCV`)** | 🧪 Registers OK | `mt6359_begonia.ko` | Clean PMIC `MT6359` enable/disable (`0 dB`), pending physical listening test |
+| **3.5mm Jack (`HPL`/`HPR`)** | ✅ Working! | `mt6359_begonia.ko` + `begonia-audio-out hp` | **Real audio confirmed on 3.5mm jack!** Earpiece (`rcv`) ready to test; pending `accdet` DT for auto-switch |
 | **Microphones (`AIN0`/`AIN2`)** | 🧪 Compiled (PC) | `audio-mt6785-mic/mt6785_afe_begonia_mic.c` | `VUL12` + `AFE_CONN21/22` + `IRQ1` compiled (`enable_hw=0` safe default); pending on-device test |
 | **Headset jack detect (ACCDET)** | 🧪 Compiled (PC) | `mt6359-accdet.ko.zst` (from `ksrc`) | Compiled cleanly on `6.16.4`; pending DT wiring & physical test |
 | **Thermal sensors** | 🧪 Compiled (PC) | `lvts_thermal.ko.zst` + `auxadc_thermal.ko.zst` | `6.16.4` already ships native `mediatek,mt6785-lvts`; ready to test |

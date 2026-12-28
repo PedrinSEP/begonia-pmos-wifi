@@ -5,6 +5,10 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 
 ## [2026-12-28] — Áudio Speaker, IR Blaster, MT6359 P2/RCV, Mobile UX & Docs Bilíngues
 
+### Verificado ao vivo / Verified live (8ª rodada — Fones P2 `HPL`/`HPR` FUNCIONANDO!)
+- **`mt6359_begonia` (`mode=hp`):** **áudio real confirmado nos fones P2 (3.5 mm)** via `MTKAIF` (`GPIO189..194 MODE 1`) -> `MT6359`!
+- **`scripts/audio/begonia-audio-out`:** utilitário instantâneo para alternar entre `speaker`, `hp`, `rcv` e `both` (mutando `TFA9874` `0x00=0x0001` e desligando `route_i2s3` no modo fone/earpiece para não tocar juntos!).
+
 ### Adicionado / Added (7ª rodada — Chromium Mobile-first como padrão)
 - **`configs/chromium/chromium-mobile.sh` + `chromium.desktop`:** instalado `chromium 159.0.8154.58-r1` com `--ozone-platform=wayland`, `--enable-wayland-ime`, `--wayland-text-input-version=3`, `--top-chrome-touch-ui`, `--touch-events=enabled`, `--force-device-scale-factor=1.2` (`450 px` lógicos -> layout mobile nativo!), overscroll, `PAN_MESA_DEBUG=noafbc` e `MESA_NO_ERROR=1`.
 - Definido como navegador padrão (`xdg-settings` + `xdg-mime` + `kdeglobals`).
