@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * DRAFT REFERENCE ONLY — DO NOT APPLY TO boot.img / KERNEL DTB YET!
+ *
+ * MT6785 Camera Phase 1b Device Tree reference for Xiaomi Redmi Note 8 Pro
+ * (xiaomi-begonia, mainline 6.16.4), derived from:
+ *   - docs/CAMERA-BRINGUP-PHASE1.md
+ *   - stock DTBO (fragments 24, 26, 52, 53)
+ *   - mt6785.dtsi + dt-bindings (clk, power, memory-port, pinfunc)
+ *
+ * Pipeline covered:
+ *   ov8856 (i2c7 @0x10) -> mipi_rx_ana (0x11c80000) / seninf (0x1a040000)
+ *                       -> camsv1 (0x1a050000, IRQ GIC_SPI 279, larb6 IMGO)
+ *
+ * Open items before applying to board DTS:
+ *   1. Confirm subpmic_ldo@64 on i2c5 vs GPIO 123 (cam2_pdn/vcama/vcamd).
+ *   2. Confirm GPIO 94 (cam_mipi_switch_sel) polarity for ov8856 routing.
+ *   3. Confirm ov8856 D-PHY lane count (<1 2 3 4> vs <1 2>) and CMMCLK3 clock.
+ */
+
+#include <dt-bindings/clock/mediatek,mt6785-clk.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/memory/mediatek,mt6785-memory-port.h>
+#include <dt-bindings/pinctrl/mediatek,mt6785-pinfunc.h>
+#include <dt-bindings/power/mediatek,mt6785-power.h>
+
+&pio {
+	cam2_mclk_on: cam2-mclk-on {
+		pins-cmd-dat {
+			pinmux = <PINMUX_GPIO121__FUNC_CMMCLK3>;
+			drive-strength = <2>; /* 6 mA, matches stock DTBO */
+		};
+	};
+
+	cam2_mclk_off: cam2-mclk-off {
+		pins-cmd-dat {
+			pinmux = <PINMUX_GPIO121__FUNC_GPIO121>;
+			drive-strength = <1>;
+		};
+	};
+
+	cam2_rst_pins: cam2-rst-pins {
+		pins-cmd-dat {
+			pinmux = <PINMUX_GPIO125__FUNC_GPIO125>;
+		};
+	};
+
+	cam_mipi_switch_pins: cam-mipi-switch-pins {
+		pins-cmd-dat {
+			pinmux = <PINMUX_GPIO94__FUNC_GPIO94>;
+		};
+	};
+};
+
+/*
+ * External camera LDOs (subpmic_ldo@64 on i2c5) and GPIO 123 (shared in stock
+ * DTBO between cam2_pdn, camera2_vcama, and camera2_vcamd) must be verified
+ * before replacing these placeholder regulator references.
+ */
+&i2c7 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	ov8856: camera@10 {
+		compatible = "ovti,ov8856";
+		reg = <0x10>;
+
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam2_mclk_on>, <&cam2_rst_pins>;
+		pinctrl-1 = <&cam2_mclk_off>;
+
+		clocks = <&topckgen CLK_TOP_CAMTG3>; /* validate CMMCLK3 index */
+		clock-names = "xvclk";
+		clock-frequency = <24000000>; /* ov8856.c expects 19.2 MHz, warns on 24 MHz */
+
+		reset-gpios = <&pio 125 GPIO_ACTIVE_LOW>;
+		dovdd-supply = <&mt_pmic_vcamio_ldo_reg>; /* 1.8V */
+		avdd-supply  = <&cam2_avdd_reg>;          /* 2.8V via subpmic_ldo@64 / GPIO 123 */
+		dvdd-supply  = <&cam2_dvdd_reg>;          /* 1.2V via subpmic_ldo@64 / GPIO 123 */
+
+		port {
+			ov8856_ep: endpoint {
+				remote-endpoint = <&seninf_csi_ep>;
+				data-lanes = <1 2 3 4>; /* change to <1 2> if 2-lane wired */
+				/* Both frequencies are mandatory in mainline ov8856.c */
+				link-frequencies = /bits/ 64 <720000000 360000000>;
+			};
+		};
+	};
+};
+
+&soc {
+	/*
+	 * Standalone reference for MIPI RX analog PHY windows:
+	 *   csi0a..2b: 0x11c80000..0x11c85fff (total 0xc000).
+	 * Currently also mapped as the second reg region ("mipi_rx") in seninf.
+	 */
+	mipi_rx_ana: mipi-rx-ana@11c80000 {
+		compatible = "mediatek,mt6785-mipi-rx-ana", "syscon";
+		reg = <0 0x11c80000 0 0xc000>;
+		status = "okay";
+	};
+
+	seninf: seninf@1a040000 {
+		compatible = "mediatek,mt6785-seninf";
+		reg = <0 0x1a040000 0 0xa000>,   /* seninf_top + seninf1..5 + seninf6_csi2 */
+		      <0 0x11c80000 0 0xc000>;   /* mipi_rx_ana_csi0a..2b */
+		reg-names = "seninf", "mipi_rx";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mipi_switch_pins>;
+
+		clocks = <&camsys CLK_CAM_SENINF>,
+			 <&topckgen CLK_TOP_SENINF0>,
+			 <&topckgen CLK_TOP_SENINF1>,
+			 <&topckgen CLK_TOP_SENINF2>;
+		clock-names = "cam_seninf", "top_seninf0", "top_seninf1", "top_seninf2";
+		power-domains = <&spm MT6785_POWER_DOMAIN_CAM>;
+		status = "okay";
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+				seninf_csi_ep: endpoint {
+					remote-endpoint = <&ov8856_ep>;
+					data-lanes = <1 2 3 4>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+				seninf_out_ep: endpoint {
+					remote-endpoint = <&camsv1_in_ep>;
+				};
+			};
+		};
+	};
+
+	camsv1: camsv@1a050000 {
+		compatible = "mediatek,mt6785-camsv";
+		reg = <0 0x1a050000 0 0x1000>;
+		interrupts = <GIC_SPI 279 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&camsys CLK_CAM_MAIN>,
+			 <&camsys CLK_CAM_TG>,
+			 <&camsys CLK_CAM_SV0>,
+			 <&camsys CLK_CAM_LARB6>,
+			 <&camsys CLK_CAM_GALS>;
+		clock-names = "cam_main", "cam_tg", "camsv", "cam_larb6", "cam_gals";
+		power-domains = <&spm MT6785_POWER_DOMAIN_CAM>;
+		iommus = <&iommu M4U_PORT_CAM_IMGO>;
+		status = "okay";
+
+		port {
+			camsv1_in_ep: endpoint {
+				remote-endpoint = <&seninf_out_ep>;
+			};
+		};
+	};
+};

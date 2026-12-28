@@ -38,7 +38,7 @@ while true; do
                     cand="$cur"
                     count=1
                 fi
-                # Require 2 consecutive matching samples (~0.5s debounce) on change;
+                # Require 2 consecutive matching samples (~2.0s debounce) on change;
                 # apply immediately on startup (last empty).
                 if [ -z "$last" ] || [ "$count" -ge 2 ]; then
                     write_state "$cur"
@@ -58,5 +58,5 @@ while true; do
             fi
             ;;
     esac
-    sleep 0.25
+    sleep 1.0
 done
