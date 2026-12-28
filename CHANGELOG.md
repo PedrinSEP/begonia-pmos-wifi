@@ -1,0 +1,27 @@
+# Changelog
+
+Todas as mudanças notáveis e verificadas em hardware real no **Redmi Note 8 Pro (`xiaomi-begonia`, kernel `6.16.4`)** serão registradas aqui.
+All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, kernel `6.16.4`)** are documented here.
+
+## [2026-12-28] — Áudio Speaker, IR Blaster, MT6359 P2/RCV, Mobile UX & Docs Bilíngues
+
+### Adicionado / Added
+- **IR Blaster (`patches/0020-mt6785-xiaomi-begonia-ir-tx.dtsi`):** `pwm-ir-tx` em `GPIO 26` / `PWM_0` (`pwm0@11006000`). Auto-carregado no cold boot (`pwm_mediatek` + `pwm_ir_tx` + `rc_core`), `/dev/lirc0` (`root:plugdev 0660`), burst 38 kHz / 33% duty verificado.
+- **`mt6359-begonia/`:** driver analógico out-of-tree para fones P2 (`HPL`/`HPR`), earpiece (`RCV`) e gerador senoidal interno (`hp_sgen`/`rcv_sgen`). Registradores verificados no PMIC real (`DEC_CON0/1/6/13/14`, `ZCD_CON2/3`).
+- **`configs/`:** `modprobe.d` (`mt6785-afe.conf`, `tfa9874.conf`), `systemd/mediatek-wifi.service.d/10-bt.conf`, `udev/99-lirc.rules` e `xdg-desktop-portal/portals.conf`.
+- **Documentação bilíngue completa:** `README.md` (PT-BR padrão), `README.en.md` (EN), `AGENTS.md`, `docs/HANDOFF-COMPLETO.md` / `.en.md`, `docs/MOBILE-UX-E-APPS.md` / `.en.md`. Original preservado em `docs/ORIGINAL-README.es.md`.
+
+### Corrigido / Fixed
+- **`audio-mt6785/mt6785_afe_begonia.c`:** `map_afe_irq()` agora usa `mediatek,mt6785-sysirq` + `IRQ_TYPE_LEVEL_LOW` (`MT_SYSIRQ 184 Level`); cadeia completa `APLL2` (`div3 = 12288001 Hz` pedindo `12289000`); `HD_EN = 0` em `AFE_I2S_CON3` (`0x00020a0b` para `S32_LE`); `AFE_CONN_24BIT |= 0x3`; `hrtimer_try_to_cancel` fora do spinlock (fim do deadlock ao parar playback); `enable_hw = true` por padrão.
+- **`tfa9874-begonia/tfa9874_begonia.c`:** sequência exata decodificada de `/vendor/firmware/tfa98xx.cnt` (`9874_dummy.patch`, sem DSP proprietário) + `always_on = true` + `keepalive_work` de 1s (`0x00=0x0018`, `0x01=0x0004`, `0x03=0x0c74`). **Áudio confirmado cristalino ao vivo.**
+- **Ordem de boot Wi-Fi + Bluetooth:** `bt_mtk_wmt` movido para `ExecStartPost` de `mediatek-wifi.service.d/10-bt.conf` — `wlan0` e `hci0` sobem sozinhos no cold boot.
+- **UX Mobile & Portals:** resolvido deadlock do `xdg-document-portal`, instalado `xdg-desktop-portal-gnome`, teclado virtual corrigido para `org.kde.plasma.keyboard.desktop`, gesto de voltar animado estilo Android contextual (`KEY_ESC` vs `KEY_BACK`), apps trocados para `GTK4`/`libadwaita` (`loupe`, `gnome-clocks`, `gnome-weather`, `gnome-calculator`, `gnome-calendar`, `gnome-usage`), `0` unidades com falha.
+- **Antigravity autostart (`begonia-agy-rc.service`):** renomeado para não ser deletado por `agy remote-control start`, com `KillMode=process`, `GODEBUG=netdns=cgo` e espera por DNS.
+
+### Verificado Negativo / Confirmed Not Working
+- **`fp-wakeup` (`GPIO4`/`IRQ31`):** `0` interrupções mesmo com `pulse_reset=1`; `vfp` desativado; exige inicialização SPI via TEE proprietário (`Trustonic`/`Beanpod`). Descarregado e não persistido.
+
+## [2026-12-27] — Wi-Fi, Bluetooth 5.0 Nativo e DTB de Áudio
+- `bt-mtk-wmt`: driver nativo BlueZ com workaround `HCI_OP_READ_SYNC_TRAIN_PARAMS` (`0x0c77`).
+- `patches/0019-mt6785-xiaomi-begonia-audio-i2c6.dtsi`: `afe-begonia`, `i2c6` / `amplifier@34`, `aud-i2s3-pins`, `aud-pmic-pins`, `vaud18 always-on`.
+- Workflows `build-begonia-drivers.yaml`, `build-begonia-dtb.yaml` e `build-bt-module.yaml`.

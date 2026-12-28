@@ -1,0 +1,24 @@
+# Build outputs & local artifacts
+*.o
+*.ko
+*.ko.zst
+*.mod
+*.mod.c
+*.mod.o
+*.symvers
+*.order
+*.dtb
+*.img
+*.zst
+.*.cmd
+
+# Proprietary vendor blobs (extract locally from /dev/sdc39, never commit)
+*.cnt
+tfa98xx_music.bin
+audio_device.xml
+
+# Secrets & local env
+.env
+*.pem
+*.key
+.git-credentials

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * IR Blaster (pwm-ir-tx) device tree addition for Xiaomi Redmi Note 8 Pro
+ * (xiaomi-begonia):
+ *   - GPIO 26, FUNC 1 (PWM_0) confirmed from stock DTBO (/dev/sdc36)
+ *   - pwm0 @ 0x11006000 channel 0, carrier period 26316 ns (0x66cc -> ~38 kHz)
+ *
+ * Verified live on kernel 6.16.4:
+ *   - pwm_mediatek + pwm_ir_tx + rc_core auto-load on cold boot
+ *   - /dev/lirc0 created automatically
+ *   - GPIO26 MODE3 (0x10005330) = 0x00111110 (mode 1 = PWM_0)
+ *   - 38 kHz / 33% duty test burst transmitted cleanly
+ */
+
+&{/} {
+	ir-tx {
+		compatible = "pwm-ir-tx";
+		pwms = <&pwm0 0 26316>;
+		status = "okay";
+	};
+};
+
+&pio {
+	irtx_pins: irtx-pins {
+		pins-cmd-dat {
+			pinmux = <PINMUX_GPIO26__FUNC_PWM_0>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+};
+
+&pwm0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&irtx_pins>;
+	status = "okay";
+};

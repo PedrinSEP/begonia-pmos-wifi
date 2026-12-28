@@ -1,4 +1,4 @@
-name: Build begonia out-of-tree drivers (audio + fp_wakeup + tfa9874)
+name: Build begonia out-of-tree drivers (audio + tfa9874 + mt6359 + fp_wakeup)
 
 on:
   workflow_dispatch:
@@ -28,12 +28,12 @@ jobs:
           sed -i 's/^CONFIG_LOCALVERSION_AUTO=y/# CONFIG_LOCALVERSION_AUTO is not set/' /tmp/ksrc/.config
           make -C /tmp/ksrc ARCH=arm64 -j"$(nproc)" modules_prepare
 
-      - name: Compile fp_wakeup.ko, tfa9874_begonia.ko, mt6785_afe_begonia.ko
+      - name: Compile fp_wakeup.ko, tfa9874_begonia.ko, mt6785_afe_begonia.ko, mt6359_begonia.ko
         run: |
           set -euo pipefail
           mkdir -p /tmp/drv-out
 
-          for dir in fp-wakeup tfa9874-begonia audio-mt6785; do
+          for dir in fp-wakeup tfa9874-begonia audio-mt6785 mt6359-begonia; do
             echo "=== Building ${dir} ==="
             make -C /tmp/ksrc M="$PWD/${dir}" KDIR=/tmp/ksrc ARCH=arm64 KBUILD_MODPOST_WARN=1 -j"$(nproc)" modules
             for ko in "${dir}"/*.ko; do

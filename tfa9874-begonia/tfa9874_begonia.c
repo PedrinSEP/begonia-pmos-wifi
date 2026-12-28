@@ -27,6 +27,7 @@
 #include <linux/gpio/driver.h>
 #include <linux/gpio/machine.h>
 #include <linux/of.h>
+#include <linux/workqueue.h>
 #include <sound/soc.h>
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
@@ -59,13 +60,43 @@ static unsigned int reset_pin = 24;
 module_param(reset_pin, uint, 0444);
 MODULE_PARM_DESC(reset_pin, "MT6785 pinctrl GPIO for TFA9874 reset (default: 24)");
 
+static bool always_on = true;
+module_param(always_on, bool, 0644);
+MODULE_PARM_DESC(always_on, "Keep TFA9874 unmuted after probe for standalone AFE playback (default: true)");
+
 struct tfa9874_priv {
 	struct regmap *regmap;
 	struct device *dev;
 	struct gpio_device *gdev;
 	struct gpio_desc *rst_desc;
+	struct delayed_work keepalive_work;
 	u16 rev;
 };
+
+static void tfa9874_keepalive_fn(struct work_struct *work)
+{
+	struct tfa9874_priv *tfa = container_of(to_delayed_work(work),
+						struct tfa9874_priv,
+						keepalive_work);
+	unsigned int sc0 = 0, sc1 = 0;
+
+	if (always_on) {
+		if (!regmap_read(tfa->regmap, TFA9874_REG_SYS_CONTROL0, &sc0) &&
+		    !regmap_read(tfa->regmap, TFA9874_REG_SYS_CONTROL1, &sc1)) {
+			if ((sc0 & (TFA9874_SYSCTRL0_AMPE | TFA9874_SYSCTRL0_DCA |
+				    TFA9874_SYSCTRL0_PWDN)) !=
+			    (TFA9874_SYSCTRL0_AMPE | TFA9874_SYSCTRL0_DCA) ||
+			    !(sc1 & TFA9874_SYSCTRL1_MANSCONF)) {
+				regmap_write(tfa->regmap, TFA9874_REG_SYS_CONTROL1,
+					     TFA9874_SYSCTRL1_MANSCONF);
+				regmap_write(tfa->regmap, TFA9874_REG_SYS_CONTROL0,
+					     TFA9874_SYSCTRL0_AMPE | TFA9874_SYSCTRL0_DCA);
+			}
+		}
+	}
+
+	schedule_delayed_work(&tfa->keepalive_work, msecs_to_jiffies(1000));
+}
 
 static struct i2c_client *g_auto_client;
 
@@ -104,43 +135,65 @@ static int tfa9874_unlock_regs(struct tfa9874_priv *tfa)
 	return regmap_write(tfa->regmap, TFA9874_REG_KEY2_PROTECT, val ^ 0x005a);
 }
 
+static int tfa9874_bf_write(struct tfa9874_priv *tfa, u8 reg, u8 hi, u8 lo, u16 val)
+{
+	u16 mask = ((1U << (hi - lo + 1)) - 1U) << lo;
+
+	return regmap_update_bits(tfa->regmap, reg, mask, (val << lo) & mask);
+}
+
 static int tfa9874_apply_init(struct tfa9874_priv *tfa)
 {
-	int ret;
+	/* Exact factory bitfield sequence from begonia /vendor/firmware/tfa98xx.cnt */
+	static const struct {
+		u8 reg, hi, lo;
+		u16 val;
+	} cnt_seq[] = {
+		{ 0x20, 15, 12, 0x2 }, { 0x21, 8, 4, 0x1f }, { 0x22, 6, 2, 0x17 },
+		{ 0x21, 3, 0, 0x1 },   { 0x23, 3, 3, 0x1 },  { 0x23, 4, 4, 0x1 },
+		{ 0x26, 15, 12, 0x1 }, { 0x27, 3, 0, 0x0 },  { 0x68, 2, 0, 0x2 },
+		{ 0x26, 3, 0, 0x0 },   { 0x26, 7, 4, 0x1 },  { 0x23, 1, 1, 0x0 },
+		{ 0x61, 9, 6, 0x4 },   { 0x61, 5, 2, 0xf },  { 0x68, 4, 3, 0x1 },
+		{ 0x68, 6, 5, 0x2 },   { 0x02, 10, 5, 0x16 },{ 0x52, 12, 5, 0xbe },
+		{ 0x64, 15, 14, 0x2 }, { 0x53, 5, 5, 0x1 },  { 0x56, 9, 9, 0x0 },
+		{ 0x6f, 2, 0, 0x5 },   { 0x6f, 9, 7, 0x1 },  { 0x70, 8, 7, 0x3 },
+		{ 0x74, 3, 3, 0x1 },   { 0x74, 13, 9, 0x8 }, { 0x75, 15, 15, 0x1 },
+		{ 0x74, 15, 15, 0x0 }, { 0x80, 1, 0, 0x0 },  { 0x83, 5, 0, 0x19 },
+		{ 0x83, 10, 6, 0x1e }, { 0x84, 8, 5, 0x4 },  { 0x51, 5, 5, 0x0 },
+		{ 0x58, 8, 4, 0x1 },   { 0x6f, 5, 5, 0x1 },  { 0x85, 1, 1, 0x1 },
+		{ 0x85, 3, 3, 0x0 },   { 0x85, 4, 4, 0x0 },  { 0x88, 1, 0, 0x2 },
+		{ 0x84, 4, 4, 0x0 },   { 0xc4, 13, 13, 0x0 },{ 0xb0, 5, 5, 0x0 },
+		{ 0x70, 6, 3, 0xc },   { 0x74, 8, 4, 0xa },  { 0x75, 7, 3, 0x6 },
+		{ 0x75, 12, 8, 0x10 }, { 0x76, 8, 3, 0x1e }, { 0x76, 14, 9, 0x3f },
+		/* 'speaker' profile */
+		{ 0x00, 4, 4, 0x1 },   { 0x70, 9, 9, 0x1 },  { 0x64, 15, 14, 0x2 },
+		{ 0x62, 15, 14, 0x0 }, { 0x02, 3, 0, 0x8 },
+	};
+	int i, ret;
 
 	/* Soft reset */
 	ret = regmap_write(tfa->regmap, TFA9874_REG_SYS_CONTROL0,
 			   TFA9874_SYSCTRL0_I2CR | TFA9874_SYSCTRL0_PWDN);
 	if (ret)
 		return ret;
-	msleep(2);
+	msleep(5);
 
 	ret = tfa9874_unlock_regs(tfa);
 	if (ret)
 		return ret;
+	regmap_write(tfa->regmap, 0xa1, 0x005a);
 
-	/* Init sequence derived from downstream begonia tfa_init.c */
-	regmap_write(tfa->regmap, 0x02, 0x22a8);
-	regmap_write(tfa->regmap, 0x51, 0x0020);
-	regmap_write(tfa->regmap, 0x52, 0x57dc);
-	regmap_write(tfa->regmap, 0x58, 0x16a4);
-	regmap_write(tfa->regmap, 0x61, 0x0110);
-	regmap_write(tfa->regmap, 0x66, 0x0701);
-	regmap_write(tfa->regmap, 0x6f, 0x00a3);
-	regmap_write(tfa->regmap, 0x70, 0x07f8);
-	regmap_write(tfa->regmap, 0x73, (tfa->rev == 0x0a74) ? 0x0007 : 0x0047);
-	regmap_write(tfa->regmap, 0x74, 0x5068);
-	regmap_write(tfa->regmap, 0x75, 0x0d28);
-	regmap_write(tfa->regmap, 0x83, (tfa->rev == 0x0a74) ? 0x0594 : 0x0595);
-	regmap_write(tfa->regmap, 0x84, 0x0001);
-	regmap_write(tfa->regmap, 0x85, 0x0001);
-	regmap_write(tfa->regmap, 0x88, 0x0000);
-	regmap_write(tfa->regmap, 0xc4, 0x2001);
+	for (i = 0; i < ARRAY_SIZE(cnt_seq); i++)
+		tfa9874_bf_write(tfa, cnt_seq[i].reg, cnt_seq[i].hi,
+				 cnt_seq[i].lo, cnt_seq[i].val);
 
-	/* Mark manager configured, keep powered down until stream starts */
-	regmap_update_bits(tfa->regmap, TFA9874_REG_SYS_CONTROL1,
-			   TFA9874_SYSCTRL1_MANSCONF,
-			   TFA9874_SYSCTRL1_MANSCONF);
+	/* Mark manager configured */
+	regmap_write(tfa->regmap, TFA9874_REG_SYS_CONTROL1,
+		     TFA9874_SYSCTRL1_MANSCONF);
+
+	if (always_on)
+		regmap_write(tfa->regmap, TFA9874_REG_SYS_CONTROL0,
+			     TFA9874_SYSCTRL0_AMPE | TFA9874_SYSCTRL0_DCA);
 	return 0;
 }
 
@@ -277,6 +330,9 @@ static int tfa9874_i2c_probe(struct i2c_client *client)
 		goto err_gpio;
 	}
 
+	INIT_DELAYED_WORK(&tfa->keepalive_work, tfa9874_keepalive_fn);
+	schedule_delayed_work(&tfa->keepalive_work, msecs_to_jiffies(1000));
+
 	dev_info(&client->dev, "TFA9874 SmartPA registered successfully\n");
 	return 0;
 
@@ -295,6 +351,8 @@ err_gpio:
 static void tfa9874_i2c_remove(struct i2c_client *client)
 {
 	struct tfa9874_priv *tfa = i2c_get_clientdata(client);
+
+	cancel_delayed_work_sync(&tfa->keepalive_work);
 
 	regmap_update_bits(tfa->regmap, TFA9874_REG_SYS_CONTROL0,
 			   TFA9874_SYSCTRL0_AMPE | TFA9874_SYSCTRL0_PWDN,

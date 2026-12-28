@@ -1,0 +1,651 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Minimal native MT6359 PMIC analog output driver for Xiaomi Redmi Note 8 Pro
+ * (xiaomi-begonia). Controls 3.5mm headphone jack (HPL/HPR) and earpiece (RCV)
+ * using the exact mainline sound/soc/codecs/mt6359.c power/ramp sequences over
+ * the parent MT6397/MT6359 PWRAP regmap.
+ *
+ * Modes (writable via /sys/module/mt6359_begonia/parameters/mode):
+ *   off       - power down HPL/HPR/RCV and DL supplies (safe default)
+ *   hp        - enable 3.5mm headphone jack (HPL/HPR) from MTKAIF DL1/ADDA
+ *   rcv       - enable earpiece receiver (RCV) from MTKAIF DL1/ADDA
+ *   hp_sgen   - enable HPL/HPR driven by MT6359 internal sine generator
+ *   rcv_sgen  - enable RCV driven by MT6359 internal sine generator
+ */
+
+#include <linux/module.h>
+#include <linux/platform_device.h>
+#include <linux/mfd/mt6397/core.h>
+#include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
+#include <linux/delay.h>
+#include <linux/mutex.h>
+#include <linux/string.h>
+
+/* Exact MT6359 register map (sound/soc/codecs/mt6359.h) */
+#define MT6359_SMT_CON1			0x0032
+#define MT6359_DRV_CON2			0x003c
+#define MT6359_DRV_CON3			0x003e
+#define MT6359_DRV_CON4			0x0040
+#define MT6359_GPIO_MODE2_SET		0x00da
+#define MT6359_GPIO_MODE2_CLR		0x00dc
+#define MT6359_GPIO_MODE3_SET		0x00e0
+#define MT6359_GPIO_MODE3_CLR		0x00e2
+#define MT6359_GPIO_DIR0		0x00c0
+#define MT6359_DCXO_CW12		0x07a8
+#define MT6359_AUD_TOP_CKPDN_CON0	0x230c
+#define MT6359_AFE_UL_DL_CON0		0x2388
+#define MT6359_AFE_DL_SRC2_CON0_L	0x238a
+#define MT6359_AUDIO_TOP_CON0		0x2396
+#define MT6359_AFUNC_AUD_CON0		0x239a
+#define MT6359_AFUNC_AUD_CON2		0x239e
+#define MT6359_AFE_ADDA_MTKAIF_CFG0	0x23ca
+#define MT6359_AFE_SGEN_CFG0		0x23d8
+#define MT6359_AFE_SGEN_CFG1		0x23da
+#define MT6359_AFE_AUD_PAD_TOP		0x23e8
+#define MT6359_AFE_NCP_CFG0		0x24de
+#define MT6359_AUDENC_ANA_CON23		0x2536
+#define MT6359_AUDDEC_ANA_CON0		0x2588
+#define MT6359_AUDDEC_ANA_CON1		0x258a
+#define MT6359_AUDDEC_ANA_CON2		0x258c
+#define MT6359_AUDDEC_ANA_CON4		0x2590
+#define MT6359_AUDDEC_ANA_CON6		0x2594
+#define MT6359_AUDDEC_ANA_CON9		0x259a
+#define MT6359_AUDDEC_ANA_CON10		0x259c
+#define MT6359_AUDDEC_ANA_CON11		0x259e
+#define MT6359_AUDDEC_ANA_CON12		0x25a0
+#define MT6359_AUDDEC_ANA_CON13		0x25a2
+#define MT6359_AUDDEC_ANA_CON14		0x25a4
+#define MT6359_ZCD_CON0			0x2608
+#define MT6359_ZCD_CON2			0x260c
+#define MT6359_ZCD_CON3			0x260e
+
+/* Gain indices (sound/soc/codecs/mt6359.h) */
+#define DL_GAIN_8DB			0
+#define DL_GAIN_0DB			8
+#define DL_GAIN_N_22DB			30
+#define DL_GAIN_N_40DB			0x1f
+#define DL_GAIN_REG(g)			(((g) << 7) | (g))
+
+/* Bit shifts */
+#define RG_XO_AUDIO_EN_M_SFT		13
+#define RG_CLKSQ_EN_SFT			0
+#define RG_AUDGLB_PWRDN_VA32_SFT	4
+#define RG_RSTB_DECODER_VA32_SFT	0
+#define RG_AUDNCP_CK_PDN_SFT		6
+#define RG_ZCD13M_CK_PDN_SFT		5
+#define RG_AUDIF_CK_PDN_SFT		2
+#define RG_AUD_CK_PDN_SFT		1
+#define PDN_AFE_CTL_SFT			7
+#define PDN_DAC_CTL_SFT			6
+#define PWR_CLK_DIS_CTL_SFT		2
+#define PDN_AFE_TESTMODEL_CTL_SFT	1
+#define PDN_RESERVED_SFT		0
+#define CCI_AFIFO_CLK_PWDB_SFT		1
+#define RG_NCP_ON_SFT			0
+#define AFE_ON_SFT			0
+#define DL_2_SRC_ON_TMP_CTL_PRE_SFT	0
+#define RG_AUDREFN_DERES_EN_SFT		8
+#define RG_LCLDO_DEC_EN_VA32_SFT	0
+#define RG_LCLDO_DEC_REMOTE_SFT		2
+#define RG_NVREG_EN_VAUDP32_SFT		4
+#define RG_AUDIBIASPWRDN_VAUDP32_SFT	8
+#define RG_HPLOUTSTGCTRL_SFT		8
+#define RG_HPROUTSTGCTRL_SFT		12
+#define RG_HPPSHORT2VCM_SFT		11
+#define SGEN_DAC_EN_CTL_SFT		7
+#define SGEN_MUTE_SW_CTL_SFT		6
+#define DRBIAS_HP_SFT			7
+#define DRBIAS_HS_SFT			10
+#define IBIAS_HP_SFT			0
+#define IBIAS_HS_SFT			2
+#define IBIAS_ZCD_SFT			6
+
+enum mt6359_mode {
+	MODE_OFF = 0,
+	MODE_HP,
+	MODE_RCV,
+	MODE_HP_SGEN,
+	MODE_RCV_SGEN,
+};
+
+struct mt6359_begonia {
+	struct device *pmic_dev;
+	struct regmap *regmap;
+	struct regulator *vaud18;
+	bool vaud18_on;
+	enum mt6359_mode mode;
+	int hp_gain;
+	int rcv_gain;
+	struct mutex lock;
+};
+
+static struct mt6359_begonia g_ctx;
+
+static const char *mode_name(enum mt6359_mode m)
+{
+	switch (m) {
+	case MODE_HP:       return "hp";
+	case MODE_RCV:      return "rcv";
+	case MODE_HP_SGEN:  return "hp_sgen";
+	case MODE_RCV_SGEN: return "rcv_sgen";
+	default:            return "off";
+	}
+}
+
+static bool valid_gain(int g)
+{
+	return (g >= DL_GAIN_8DB && g <= DL_GAIN_N_22DB) || g == DL_GAIN_N_40DB;
+}
+
+static void hp_main_output_ramp(struct regmap *rm, bool up)
+{
+	int i, stage;
+
+	for (i = 0; i <= 7; i++) {
+		stage = up ? i : (7 - i);
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON1,
+				   0x7 << RG_HPLOUTSTGCTRL_SFT,
+				   stage << RG_HPLOUTSTGCTRL_SFT);
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON1,
+				   0x7 << RG_HPROUTSTGCTRL_SFT,
+				   stage << RG_HPROUTSTGCTRL_SFT);
+		usleep_range(600, 650);
+	}
+}
+
+static void hp_aux_fb_ramp(struct regmap *rm, bool up)
+{
+	int i, stage;
+
+	for (i = 0; i <= 0xf; i++) {
+		stage = up ? i : (0xf - i);
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON9,
+				   0xf << 12, stage << 12);
+		usleep_range(600, 650);
+	}
+}
+
+static void hp_pull_down(struct regmap *rm, bool en)
+{
+	int i;
+
+	if (en) {
+		for (i = 0; i <= 7; i++) {
+			regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON2,
+					   0x7 << RG_HPPSHORT2VCM_SFT,
+					   i << RG_HPPSHORT2VCM_SFT);
+			usleep_range(100, 150);
+		}
+	} else {
+		for (i = 7; i >= 0; i--) {
+			regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON2,
+					   0x7 << RG_HPPSHORT2VCM_SFT,
+					   i << RG_HPPSHORT2VCM_SFT);
+			usleep_range(100, 150);
+		}
+	}
+}
+
+static void hp_vol_ramp(struct regmap *rm, int from, int to)
+{
+	int step, reg_idx, count;
+
+	if (!valid_gain(from) || !valid_gain(to))
+		return;
+	if (to > from) {
+		step = 1;
+		count = to - from;
+	} else {
+		step = -1;
+		count = from - to;
+	}
+	reg_idx = from;
+	while (count-- > 0) {
+		reg_idx += step;
+		if (valid_gain(reg_idx)) {
+			regmap_update_bits(rm, MT6359_ZCD_CON2,
+					   0x0fff, DL_GAIN_REG(reg_idx));
+			usleep_range(600, 650);
+		}
+	}
+}
+
+static void set_playback_gpio(struct regmap *rm, bool en)
+{
+	if (en) {
+		regmap_update_bits(rm, MT6359_SMT_CON1, 0x3ff0, 0x3ff0);
+		regmap_update_bits(rm, MT6359_DRV_CON2, 0xffff, 0x8888);
+		regmap_update_bits(rm, MT6359_DRV_CON3, 0xffff, 0x8888);
+		regmap_update_bits(rm, MT6359_DRV_CON4, 0x00ff, 0x0088);
+		regmap_write(rm, MT6359_GPIO_MODE2_CLR, 0x0ffe);
+		regmap_write(rm, MT6359_GPIO_MODE2_SET, 0x0249);
+		regmap_write(rm, MT6359_GPIO_MODE3_CLR, 0x0006);
+		regmap_write(rm, MT6359_GPIO_MODE3_SET, 0x0001);
+	} else {
+		regmap_write(rm, MT6359_GPIO_MODE2_CLR, 0x0ff8);
+		regmap_update_bits(rm, MT6359_GPIO_DIR0, 0x7 << 9, 0x0);
+	}
+}
+
+static void dump_regs(const char *tag)
+{
+	struct regmap *rm = g_ctx.regmap;
+	static const struct {
+		u32 reg;
+		const char *name;
+	} regs[] = {
+		{ MT6359_DCXO_CW12,          "DCXO_CW12" },
+		{ MT6359_AUD_TOP_CKPDN_CON0, "AUD_CKPDN0" },
+		{ MT6359_AUDIO_TOP_CON0,     "AUDIO_TOP0" },
+		{ MT6359_AFE_UL_DL_CON0,     "AFE_UL_DL0" },
+		{ MT6359_AFE_DL_SRC2_CON0_L, "DL_SRC2_L" },
+		{ MT6359_AFE_ADDA_MTKAIF_CFG0, "MTKAIF_CFG0" },
+		{ MT6359_AFE_AUD_PAD_TOP,    "AUD_PAD_TOP" },
+		{ MT6359_AFE_NCP_CFG0,       "NCP_CFG0" },
+		{ MT6359_AFUNC_AUD_CON0,     "AFUNC0" },
+		{ MT6359_AFUNC_AUD_CON2,     "AFUNC2" },
+		{ MT6359_AUDDEC_ANA_CON0,    "DEC_CON0" },
+		{ MT6359_AUDDEC_ANA_CON1,    "DEC_CON1" },
+		{ MT6359_AUDDEC_ANA_CON6,    "DEC_CON6" },
+		{ MT6359_AUDDEC_ANA_CON9,    "DEC_CON9" },
+		{ MT6359_AUDDEC_ANA_CON13,   "DEC_CON13" },
+		{ MT6359_AUDDEC_ANA_CON14,   "DEC_CON14" },
+		{ MT6359_ZCD_CON2,           "ZCD_CON2" },
+		{ MT6359_ZCD_CON3,           "ZCD_CON3" },
+	};
+	unsigned int val;
+	int i;
+
+	pr_info("mt6359_begonia: [%s] mode=%s\n", tag, mode_name(g_ctx.mode));
+	for (i = 0; i < ARRAY_SIZE(regs); i++) {
+		if (!regmap_read(rm, regs[i].reg, &val))
+			pr_info("mt6359_begonia:   %-12s (0x%04x) = 0x%04x\n",
+				regs[i].name, regs[i].reg, val);
+	}
+}
+
+static void dl_supply_power(bool on, bool sgen)
+{
+	struct regmap *rm = g_ctx.regmap;
+
+	if (on) {
+		if (g_ctx.vaud18 && !g_ctx.vaud18_on) {
+			if (!regulator_enable(g_ctx.vaud18))
+				g_ctx.vaud18_on = true;
+		}
+		set_playback_gpio(rm, true);
+		regmap_write(rm, MT6359_ZCD_CON0, 0x0000);
+		/* 1. CLK_BUF & AUDGLB & CLKSQ */
+		regmap_update_bits(rm, MT6359_DCXO_CW12,
+				   BIT(RG_XO_AUDIO_EN_M_SFT),
+				   BIT(RG_XO_AUDIO_EN_M_SFT));
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON13,
+				   BIT(RG_AUDGLB_PWRDN_VA32_SFT), 0);
+		regmap_update_bits(rm, MT6359_AUDENC_ANA_CON23,
+				   BIT(RG_CLKSQ_EN_SFT),
+				   BIT(RG_CLKSQ_EN_SFT));
+		/* 2. TOP_CK */
+		regmap_update_bits(rm, MT6359_AUD_TOP_CKPDN_CON0,
+				   BIT(RG_AUDNCP_CK_PDN_SFT) |
+				   BIT(RG_ZCD13M_CK_PDN_SFT) |
+				   BIT(RG_AUDIF_CK_PDN_SFT) |
+				   BIT(RG_AUD_CK_PDN_SFT), 0);
+		usleep_range(250, 300);
+		/* 3. AUDIO_TOP_CON0 */
+		regmap_update_bits(rm, MT6359_AUDIO_TOP_CON0,
+				   BIT(PDN_AFE_CTL_SFT) |
+				   BIT(PDN_DAC_CTL_SFT) |
+				   BIT(PWR_CLK_DIS_CTL_SFT) |
+				   BIT(PDN_RESERVED_SFT) |
+				   (sgen ? BIT(PDN_AFE_TESTMODEL_CTL_SFT) : 0),
+				   0);
+		usleep_range(250, 300);
+		/* 4. SDM & FIFO CLK */
+		regmap_update_bits(rm, MT6359_AFUNC_AUD_CON2, 0xfffd, 0x0006);
+		regmap_write(rm, MT6359_AFUNC_AUD_CON0, 0xcba1);
+		regmap_update_bits(rm, MT6359_AFUNC_AUD_CON2, 0xfffd, 0x0003);
+		regmap_update_bits(rm, MT6359_AFUNC_AUD_CON2, 0xfffd, 0x000b);
+		regmap_update_bits(rm, MT6359_AFUNC_AUD_CON2,
+				   BIT(CCI_AFIFO_CLK_PWDB_SFT),
+				   BIT(CCI_AFIFO_CLK_PWDB_SFT));
+		/* 5. NCP */
+		regmap_write(rm, MT6359_AFE_NCP_CFG0, 0xc800);
+		regmap_update_bits(rm, MT6359_AFE_NCP_CFG0,
+				   BIT(RG_NCP_ON_SFT), BIT(RG_NCP_ON_SFT));
+		/* 6. AFE_ON & DL_SRC2 */
+		regmap_update_bits(rm, MT6359_AFE_UL_DL_CON0,
+				   BIT(AFE_ON_SFT), BIT(AFE_ON_SFT));
+		regmap_update_bits(rm, MT6359_AFE_DL_SRC2_CON0_L,
+				   BIT(DL_2_SRC_ON_TMP_CTL_PRE_SFT),
+				   BIT(DL_2_SRC_ON_TMP_CTL_PRE_SFT));
+		if (sgen) {
+			regmap_update_bits(rm, MT6359_AFE_SGEN_CFG0, 0xff3f, 0x0000);
+			regmap_update_bits(rm, MT6359_AFE_SGEN_CFG1, 0xffff, 0x0001);
+			regmap_update_bits(rm, MT6359_AFE_SGEN_CFG0,
+					   BIT(SGEN_MUTE_SW_CTL_SFT), 0);
+			regmap_update_bits(rm, MT6359_AFE_SGEN_CFG0,
+					   BIT(SGEN_DAC_EN_CTL_SFT),
+					   BIT(SGEN_DAC_EN_CTL_SFT));
+		} else {
+			regmap_update_bits(rm, MT6359_AFE_SGEN_CFG0,
+					   BIT(SGEN_DAC_EN_CTL_SFT) |
+					   BIT(SGEN_MUTE_SW_CTL_SFT),
+					   BIT(SGEN_MUTE_SW_CTL_SFT));
+		}
+		/* 7. ESD_RESIST -> LDO -> LDO_REMOTE -> NV -> IBIST */
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON2,
+				   BIT(RG_AUDREFN_DERES_EN_SFT),
+				   BIT(RG_AUDREFN_DERES_EN_SFT));
+		usleep_range(250, 270);
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON14,
+				   BIT(RG_LCLDO_DEC_EN_VA32_SFT) |
+				   BIT(RG_LCLDO_DEC_REMOTE_SFT) |
+				   BIT(RG_NVREG_EN_VAUDP32_SFT),
+				   BIT(RG_LCLDO_DEC_EN_VA32_SFT) |
+				   BIT(RG_LCLDO_DEC_REMOTE_SFT) |
+				   BIT(RG_NVREG_EN_VAUDP32_SFT));
+		usleep_range(100, 120);
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON12,
+				   BIT(RG_AUDIBIASPWRDN_VAUDP32_SFT), 0);
+	} else {
+		regmap_update_bits(rm, MT6359_AFE_SGEN_CFG0,
+				   BIT(SGEN_DAC_EN_CTL_SFT) |
+				   BIT(SGEN_MUTE_SW_CTL_SFT),
+				   BIT(SGEN_MUTE_SW_CTL_SFT));
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON12,
+				   BIT(RG_AUDIBIASPWRDN_VAUDP32_SFT),
+				   BIT(RG_AUDIBIASPWRDN_VAUDP32_SFT));
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON14,
+				   BIT(RG_LCLDO_DEC_EN_VA32_SFT) |
+				   BIT(RG_LCLDO_DEC_REMOTE_SFT) |
+				   BIT(RG_NVREG_EN_VAUDP32_SFT), 0);
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON2,
+				   BIT(RG_AUDREFN_DERES_EN_SFT), 0);
+		regmap_update_bits(rm, MT6359_AFE_DL_SRC2_CON0_L,
+				   BIT(DL_2_SRC_ON_TMP_CTL_PRE_SFT), 0);
+		regmap_update_bits(rm, MT6359_AFE_UL_DL_CON0,
+				   BIT(AFE_ON_SFT), 0);
+		regmap_update_bits(rm, MT6359_AFE_NCP_CFG0,
+				   BIT(RG_NCP_ON_SFT), 0);
+		regmap_update_bits(rm, MT6359_AFUNC_AUD_CON2, 0xfffd, 0x0000);
+		regmap_write(rm, MT6359_AFUNC_AUD_CON0, 0xcba0);
+		regmap_update_bits(rm, MT6359_AUDIO_TOP_CON0,
+				   BIT(PDN_AFE_CTL_SFT) |
+				   BIT(PDN_DAC_CTL_SFT) |
+				   BIT(PWR_CLK_DIS_CTL_SFT) |
+				   BIT(PDN_AFE_TESTMODEL_CTL_SFT) |
+				   BIT(PDN_RESERVED_SFT),
+				   BIT(PDN_AFE_CTL_SFT) |
+				   BIT(PDN_DAC_CTL_SFT) |
+				   BIT(PWR_CLK_DIS_CTL_SFT) |
+				   BIT(PDN_AFE_TESTMODEL_CTL_SFT) |
+				   BIT(PDN_RESERVED_SFT));
+		regmap_update_bits(rm, MT6359_AUD_TOP_CKPDN_CON0,
+				   BIT(RG_AUDNCP_CK_PDN_SFT) |
+				   BIT(RG_ZCD13M_CK_PDN_SFT) |
+				   BIT(RG_AUDIF_CK_PDN_SFT) |
+				   BIT(RG_AUD_CK_PDN_SFT),
+				   BIT(RG_AUDNCP_CK_PDN_SFT) |
+				   BIT(RG_ZCD13M_CK_PDN_SFT) |
+				   BIT(RG_AUDIF_CK_PDN_SFT) |
+				   BIT(RG_AUD_CK_PDN_SFT));
+		regmap_update_bits(rm, MT6359_AUDENC_ANA_CON23,
+				   BIT(RG_CLKSQ_EN_SFT), 0);
+		regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON13,
+				   BIT(RG_AUDGLB_PWRDN_VA32_SFT),
+				   BIT(RG_AUDGLB_PWRDN_VA32_SFT));
+		regmap_update_bits(rm, MT6359_DCXO_CW12,
+				   BIT(RG_XO_AUDIO_EN_M_SFT), 0);
+		set_playback_gpio(rm, false);
+		if (g_ctx.vaud18 && g_ctx.vaud18_on) {
+			regulator_disable(g_ctx.vaud18);
+			g_ctx.vaud18_on = false;
+		}
+	}
+}
+
+static void hp_analog_on(int gain_idx)
+{
+	struct regmap *rm = g_ctx.regmap;
+
+	hp_pull_down(rm, true);
+	regmap_write(rm, MT6359_ZCD_CON2, DL_GAIN_REG(DL_GAIN_N_22DB));
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON11, 0x7 << DRBIAS_HP_SFT,
+			   1 << DRBIAS_HP_SFT); /* 5uA */
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON12, 0x3 << IBIAS_ZCD_SFT, 0);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON12, 0x3 << IBIAS_HP_SFT, 0);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON10, 0x0087);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON4, 0x0000);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON2, 0xf133);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON1, 0x000c);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON1, 0x003c);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON9, 0x0c00);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON0, 0x30c0);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON0, 0x30f0);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON1, 0x00fc);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON9, 0x0e00);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON9, 0x0200);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON1, 0x00ff);
+	hp_main_output_ramp(rm, true);
+	hp_aux_fb_ramp(rm, true);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON1, 0x77cf);
+	hp_vol_ramp(rm, DL_GAIN_N_22DB, gain_idx);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON1, 0x77c3);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON1, 0x7703);
+	usleep_range(100, 120);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON13,
+			   BIT(RG_RSTB_DECODER_VA32_SFT),
+			   BIT(RG_RSTB_DECODER_VA32_SFT));
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON0, 0x30ff);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON9, 0xf200);
+	usleep_range(100, 120);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON0, 0x32ff);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON0, 0x3aff);
+	hp_pull_down(rm, false);
+}
+
+static void hp_analog_off(int gain_idx)
+{
+	struct regmap *rm = g_ctx.regmap;
+
+	hp_pull_down(rm, true);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON0, 0x0f00, 0x0000);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON9, 0x0001, 0x0000);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON0, 0x000f, 0x0000);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON13,
+			   BIT(RG_RSTB_DECODER_VA32_SFT), 0);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON1, 0x77c3);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON1, 0x77cf);
+	hp_vol_ramp(rm, gain_idx, DL_GAIN_N_22DB);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON1, 0x77ff);
+	hp_aux_fb_ramp(rm, false);
+	hp_main_output_ramp(rm, false);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON1, 0x0003, 0x0000);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON9, 0x0e01);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON9, 0x0c01);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON1, 0x00c0, 0x0000);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON0, 0x0030, 0x0000);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON0, 0x00c0, 0x0000);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON9, 0x0201);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON1, 0x0030, 0x0000);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON1, 0x000c, 0x0000);
+	regmap_write(rm, MT6359_ZCD_CON2, DL_GAIN_REG(DL_GAIN_N_40DB));
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON10, 0x0000);
+}
+
+static void rcv_analog_on(int gain_idx)
+{
+	struct regmap *rm = g_ctx.regmap;
+
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON6, 0x0010);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON11, 0x7 << DRBIAS_HS_SFT,
+			   2 << DRBIAS_HS_SFT); /* 6uA */
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON12, 0x3 << IBIAS_ZCD_SFT,
+			   1 << IBIAS_ZCD_SFT); /* 4uA */
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON12, 0x3 << IBIAS_HS_SFT,
+			   1 << IBIAS_HS_SFT); /* 5uA */
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON6, 0x0090);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON10, 0x7000);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON6, 0x0092);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON6, 0x0093);
+	regmap_write(rm, MT6359_ZCD_CON3, gain_idx);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON13,
+			   BIT(RG_RSTB_DECODER_VA32_SFT),
+			   BIT(RG_RSTB_DECODER_VA32_SFT));
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON0, 0x0009);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON9, 0x0001);
+	regmap_write(rm, MT6359_AUDDEC_ANA_CON6, 0x009b);
+}
+
+static void rcv_analog_off(void)
+{
+	struct regmap *rm = g_ctx.regmap;
+
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON6, 0x3 << 2, 0);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON0, 0x000f, 0);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON13,
+			   BIT(RG_RSTB_DECODER_VA32_SFT), 0);
+	regmap_write(rm, MT6359_ZCD_CON3, DL_GAIN_N_40DB);
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON6, 0x0003, 0);
+}
+
+static void apply_mode(enum mt6359_mode new_mode)
+{
+	mutex_lock(&g_ctx.lock);
+	if (g_ctx.mode == new_mode) {
+		mutex_unlock(&g_ctx.lock);
+		return;
+	}
+
+	/* Tear down current mode first */
+	if (g_ctx.mode == MODE_HP || g_ctx.mode == MODE_HP_SGEN) {
+		hp_analog_off(g_ctx.hp_gain);
+		dl_supply_power(false, false);
+	} else if (g_ctx.mode == MODE_RCV || g_ctx.mode == MODE_RCV_SGEN) {
+		rcv_analog_off();
+		dl_supply_power(false, false);
+	}
+
+	g_ctx.mode = new_mode;
+	switch (new_mode) {
+	case MODE_HP:
+		dl_supply_power(true, false);
+		hp_analog_on(g_ctx.hp_gain);
+		break;
+	case MODE_HP_SGEN:
+		dl_supply_power(true, true);
+		hp_analog_on(g_ctx.hp_gain);
+		break;
+	case MODE_RCV:
+		dl_supply_power(true, false);
+		rcv_analog_on(g_ctx.rcv_gain);
+		break;
+	case MODE_RCV_SGEN:
+		dl_supply_power(true, true);
+		rcv_analog_on(g_ctx.rcv_gain);
+		break;
+	case MODE_OFF:
+	default:
+		break;
+	}
+
+	dump_regs("after-apply");
+	mutex_unlock(&g_ctx.lock);
+}
+
+static int param_set_mode(const char *val, const struct kernel_param *kp)
+{
+	if (sysfs_streq(val, "off"))
+		apply_mode(MODE_OFF);
+	else if (sysfs_streq(val, "hp"))
+		apply_mode(MODE_HP);
+	else if (sysfs_streq(val, "rcv"))
+		apply_mode(MODE_RCV);
+	else if (sysfs_streq(val, "hp_sgen"))
+		apply_mode(MODE_HP_SGEN);
+	else if (sysfs_streq(val, "rcv_sgen"))
+		apply_mode(MODE_RCV_SGEN);
+	else
+		return -EINVAL;
+	return 0;
+}
+
+static int param_get_mode(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%s\n", mode_name(g_ctx.mode));
+}
+
+static const struct kernel_param_ops mode_ops = {
+	.set = param_set_mode,
+	.get = param_get_mode,
+};
+
+module_param_cb(mode, &mode_ops, NULL, 0644);
+MODULE_PARM_DESC(mode, "Output mode: off, hp, rcv, hp_sgen, rcv_sgen");
+
+static char initial_mode[16] = "off";
+module_param_string(init_mode, initial_mode, sizeof(initial_mode), 0444);
+MODULE_PARM_DESC(init_mode, "Initial mode on probe (default: off)");
+
+static int hp_gain_param = DL_GAIN_0DB;
+module_param_named(hp_gain, hp_gain_param, int, 0644);
+MODULE_PARM_DESC(hp_gain, "MT6359 HP gain index (0=+8dB, 8=0dB, 30=-22dB)");
+
+static int rcv_gain_param = DL_GAIN_0DB;
+module_param_named(rcv_gain, rcv_gain_param, int, 0644);
+MODULE_PARM_DESC(rcv_gain, "MT6359 RCV gain index (0=+8dB, 8=0dB, 30=-22dB)");
+
+static int __init mt6359_begonia_init(void)
+{
+	struct device *dev;
+	struct mt6397_chip *chip;
+
+	mutex_init(&g_ctx.lock);
+	g_ctx.hp_gain = valid_gain(hp_gain_param) ? hp_gain_param : DL_GAIN_0DB;
+	g_ctx.rcv_gain = valid_gain(rcv_gain_param) ? rcv_gain_param : DL_GAIN_0DB;
+
+	dev = bus_find_device_by_name(&platform_bus_type, NULL, "1000d000.pwrap:pmic");
+	if (!dev) {
+		pr_err("mt6359_begonia: 1000d000.pwrap:pmic not found\n");
+		return -ENODEV;
+	}
+	chip = dev_get_drvdata(dev);
+	if (!chip || IS_ERR_OR_NULL(chip->regmap)) {
+		put_device(dev);
+		pr_err("mt6359_begonia: parent MT6397 regmap unavailable\n");
+		return -ENODEV;
+	}
+
+	g_ctx.pmic_dev = dev;
+	g_ctx.regmap = chip->regmap;
+	g_ctx.vaud18 = regulator_get_optional(dev, "vaud18");
+	if (IS_ERR(g_ctx.vaud18)) {
+		pr_info("mt6359_begonia: vaud18 optional lookup=%ld (DT always-on)\n",
+			PTR_ERR(g_ctx.vaud18));
+		g_ctx.vaud18 = NULL;
+	}
+
+	dump_regs("probe-initial");
+
+	if (strcmp(initial_mode, "off") != 0)
+		param_set_mode(initial_mode, NULL);
+
+	return 0;
+}
+
+static void __exit mt6359_begonia_exit(void)
+{
+	apply_mode(MODE_OFF);
+	if (g_ctx.vaud18)
+		regulator_put(g_ctx.vaud18);
+	if (g_ctx.pmic_dev)
+		put_device(g_ctx.pmic_dev);
+}
+
+module_init(mt6359_begonia_init);
+module_exit(mt6359_begonia_exit);
+
+MODULE_AUTHOR("PedrinSEP / Antigravity");
+MODULE_DESCRIPTION("Minimal MT6359 headphone/earpiece analog driver for xiaomi-begonia");
+MODULE_LICENSE("GPL");

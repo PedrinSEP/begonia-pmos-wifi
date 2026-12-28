@@ -28,7 +28,9 @@ Verificado em `/sys/devices/platform/soc/`, `/sys/bus/i2c/devices/`, `/sys/bus/s
 
 ---
 
-## 3. Áudio Interno (`AFE` + `MT6359` + `TFA9874`) — **VIÁVEL (Módulos criados!)**
+## 3. Áudio Interno (`AFE` + `MT6359` + `TFA9874`) — **Alto-falante ✅ / Fones P2 & Earpiece 🧪**
+
+> **Atualização (2026-12-28):** O alto-falante (`TFA9874` + `mt6785_afe_begonia`) está **100% funcionando em silício real** (confirmado ao vivo e persistente após cold reboot). O novo driver `mt6359_begonia` para fones P2 (`HPL`/`HPR`) e earpiece (`RCV`) já foi compilado e validado nos registradores do PMIC, aguardando apenas teste físico de som. Veja os detalhes completos em [HANDOFF-COMPLETO.md](HANDOFF-COMPLETO.md).
 
 ### Mapa de hardware exato
 | Bloco | Endereço / Barramento | IRQ / GPIOs | Estado |
@@ -50,14 +52,16 @@ Verificado em `/sys/devices/platform/soc/`, `/sys/bus/i2c/devices/`, `/sys/bus/s
 
 ---
 
-## 4. Sensor de Digital (`goodix_5658` / `fpc_1511`) — **VIÁVEL como `KEY_WAKEUP` (Módulo criado!)**
+## 4. Sensor de Digital (`goodix_5658` / `fpc_1511`) — **❌ Não funcional sem TEE**
+> **Atualização (2026-12-28):** `fp_wakeup.ko` foi compilado e testado no celular real. `IRQ 31` (`mt-eint 4 Edge`, `gpio-516`) ficou em **`0` interrupções** mesmo com `pulse_reset=1`, e o regulador `vfp` (`MT6360 LDO1`) está desativado. Sensores capacitivos exigem inicialização SPI via TEE proprietário (`Trustonic`/`Beanpod`). Módulo descarregado e não persistido.
 - Hardware: `spi0` (`1100a000.spi`, desativado no DT atual — `bmi120` está em `spi2`), **`irq-gpio = 4`** (`IRQ_TYPE_EDGE_RISING`), **`reset-gpio = 3`**.
 - **Limitação real:** leitura/comparação biométrica exige o TEE proprietário (`Trustonic`/`Beanpod`), indisponível no mainline.
 - **Solução criada:** **[fp-wakeup/fp_wakeup.c](../fp-wakeup/fp_wakeup.c)** — usa a nova API GPIO de 6.16 (`gpio_device_find_by_fwnode` + `gpiochip_request_own_desc`) para não depender de base numérica dinâmica e envia `KEY_WAKEUP` (com debounce configurável e `enable_irq_wake`) ao tocar no sensor traseiro. **Não precisa reflashear o kernel!**
 
 ---
 
-## 5. IR Blaster (`irtx_pwm`) — Viável como próximo passo
+## 5. IR Blaster (`irtx_pwm`) — **✅ FUNCIONANDO (`/dev/lirc0`)**
+> **Atualização (2026-12-28):** Confirmado diretamente no DTBO stock (`/dev/sdc36`): **`GPIO 26`, `FUNC 1` (`PWM_0`) = `pwm0@11006000` canal 0**. Patch aplicado em [patches/0020-mt6785-xiaomi-begonia-ir-tx.dtsi](../patches/0020-mt6785-xiaomi-begonia-ir-tx.dtsi). `pwm_mediatek`, `pwm_ir_tx` e `rc_core` auto-carregam no boot e `/dev/lirc0` (`root:plugdev 0660`) transmitiu burst `38 kHz / 33% duty` com sucesso!
 - Hardware downstream: `irtx@1100d000` + `irtx_pwm` (`pwm_ch = 0`, `pwm_data_invert = 0`).
 - Usa PWM (`drivers/misc/mediatek/irtx/mtk_irtx_pwm.c`, portadora padrão ~38 kHz).
 - No kernel `6.16.4`, ainda falta verificar se `mt6785` tem driver PWM/pinctrl habilitado antes de escrever o driver `lirc`/`pwm-ir-tx`.
@@ -100,10 +104,4 @@ Verificado em `/sys/devices/platform/soc/`, `/sys/bus/i2c/devices/`, `/sys/bus/s
 ---
 
 ## 9. Autostart do Antigravity CLI (`begonia-pmos`)
-No host `pmos-begonia` (fora do container `agy-box`), confira se o serviço documentado em `CONTEXTO-COMPLETO-BEGONIA.md` está ativo com linger e restart automático:
-```bash
-systemctl --user status agy-remote-control.service
-systemctl --user enable --now agy-remote-control.service
-sudo loginctl enable-linger user
-```
-*(E verifique se o arquivo `~/.config/systemd/user/agy-remote-control.service` contém `Restart=always` e `RestartSec=5`.)*
+> **Atualização (2026-12-28):** `agy remote-control start` **deleta** qualquer unit chamada `agy-remote-control.service`. A solução definitiva usa **`~/.config/systemd/user/begonia-agy-rc.service`** (`Type=simple`, `KillMode=process`, `Restart=always`, `RestartSec=10`) + `sudo loginctl enable-linger user` + `~/.local/bin/agy-rc-supervisor.sh` (com espera por DNS e `GODEBUG=netdns=cgo`).

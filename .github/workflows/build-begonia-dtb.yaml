@@ -1,4 +1,4 @@
-name: Build begonia DTB (audio + i2c6 TFA9874 + pinmux)
+name: Build begonia DTB (audio + i2c6 TFA9874 + IR blaster + pinmux)
 
 on:
   workflow_dispatch:
@@ -31,6 +31,9 @@ jobs:
           # Append verified audio + i2c6 TFA9874 + pinmux DTS overlay
           cat patches/0019-mt6785-xiaomi-begonia-audio-i2c6.dtsi >> /tmp/ksrc/arch/arm64/boot/dts/mediatek/mt6785-xiaomi-begonia.dts
 
+          # Append verified IR Blaster (pwm-ir-tx on GPIO 26 / PWM_0) DTS overlay
+          cat patches/0020-mt6785-xiaomi-begonia-ir-tx.dtsi >> /tmp/ksrc/arch/arm64/boot/dts/mediatek/mt6785-xiaomi-begonia.dts
+
           cp bt-mtk-wmt/kernel.config /tmp/ksrc/.config
           make -C /tmp/ksrc ARCH=arm64 olddefconfig
 
@@ -42,11 +45,11 @@ jobs:
           cp /tmp/ksrc/arch/arm64/boot/dts/mediatek/mt6785-xiaomi-begonia.dtb /tmp/dtb-out/
           ls -lh /tmp/dtb-out/
           # Sanity check key nodes exist in compiled DTB
-          dtc -I dtb -O dts /tmp/dtb-out/mt6785-xiaomi-begonia.dtb 2>/dev/null | grep -E "afe-begonia|tfa9874|amplifier@34|aud-i2s3-pins|i2c6-pins"
+          dtc -I dtb -O dts /tmp/dtb-out/mt6785-xiaomi-begonia.dtb 2>/dev/null | grep -E "afe-begonia|tfa9874|amplifier@34|aud-i2s3-pins|i2c6-pins|ir-tx|irtx-pins"
 
       - name: Upload compiled DTB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mt6785-xiaomi-begonia-dtb-audio
+          name: mt6785-xiaomi-begonia-dtb-audio-ir
           path: /tmp/dtb-out/
           retention-days: 14

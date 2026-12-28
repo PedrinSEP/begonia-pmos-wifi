@@ -24,6 +24,7 @@
 #include <linux/io.h>
 #include <linux/dma-mapping.h>
 #include <linux/pm_runtime.h>
+#include <linux/hrtimer.h>
 #include <sound/core.h>
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
@@ -31,9 +32,9 @@
 
 #include "mt6785_reg.h"
 
-static bool enable_hw;
+static bool enable_hw = true;
 module_param(enable_hw, bool, 0444);
-MODULE_PARM_DESC(enable_hw, "Enable AFE MMIO/DMA access (default: false for safe probe)");
+MODULE_PARM_DESC(enable_hw, "Enable AFE MMIO/DMA access (default: true; set 0 for safe probe)");
 
 static bool route_i2s3 = true;
 module_param(route_i2s3, bool, 0644);
@@ -59,7 +60,22 @@ struct mt6785_afe_card {
 	struct clk *clk_top_intbus;
 	struct clk *clk_aud_afe;
 	struct clk *clk_aud_dac;
+	struct clk *clk_aud_dac_predis;
 	struct clk *clk_aud_i2s3;
+	struct clk *clk_aud_24m;
+	struct clk *clk_aud_apll2_tuner;
+	struct clk *clk_aud_conn_i2s;
+	struct clk *clk_apll2;
+	struct clk *clk_apll2_d8;
+	struct clk *clk_top_audio2;
+	struct clk *clk_top_audio_eng2;
+	struct clk *clk_top_apll_i2s3;
+	struct clk *clk_top_apll12_div3;
+
+	struct hrtimer poll_timer;
+	ktime_t poll_interval;
+	unsigned long irq_hits;
+	unsigned long poll_hits;
 
 	spinlock_t lock;
 };
@@ -151,6 +167,45 @@ static int afe_enable_clocks(struct mt6785_afe_card *afe)
 	ret = clk_prepare_enable(afe->clk_aud_i2s3);
 	if (ret) goto err_aud_i2s3;
 
+	if (!IS_ERR_OR_NULL(afe->clk_apll2)) {
+		if (!clk_prepare_enable(afe->clk_apll2)) {
+			if (!IS_ERR_OR_NULL(afe->clk_top_audio2)) {
+				if (!IS_ERR_OR_NULL(afe->clk_apll2))
+					clk_set_parent(afe->clk_top_audio2, afe->clk_apll2);
+				clk_prepare_enable(afe->clk_top_audio2);
+			}
+			if (!IS_ERR_OR_NULL(afe->clk_top_audio_eng2) &&
+			    !IS_ERR_OR_NULL(afe->clk_apll2_d8)) {
+				clk_set_parent(afe->clk_top_audio_eng2, afe->clk_apll2_d8);
+				clk_prepare_enable(afe->clk_top_audio_eng2);
+			}
+			if (!IS_ERR_OR_NULL(afe->clk_top_apll_i2s3) &&
+			    !IS_ERR_OR_NULL(afe->clk_top_audio2)) {
+				clk_set_parent(afe->clk_top_apll_i2s3, afe->clk_top_audio2);
+				clk_prepare_enable(afe->clk_top_apll_i2s3);
+			}
+			if (!IS_ERR_OR_NULL(afe->clk_top_apll12_div3)) {
+				/* Round to div 16 (196608001 / 16 = 12288000 Hz exact = 256 * 48kHz) */
+				clk_set_rate(afe->clk_top_apll12_div3, 12289000);
+				clk_prepare_enable(afe->clk_top_apll12_div3);
+			}
+			if (!IS_ERR_OR_NULL(afe->clk_aud_24m))
+				clk_prepare_enable(afe->clk_aud_24m);
+			if (!IS_ERR_OR_NULL(afe->clk_aud_apll2_tuner))
+				clk_prepare_enable(afe->clk_aud_apll2_tuner);
+			dev_info(afe->dev,
+				 "APLL2 chain active: apll2=%lu audio2=%lu eng2=%lu div3=%lu\n",
+				 clk_get_rate(afe->clk_apll2),
+				 IS_ERR_OR_NULL(afe->clk_top_audio2) ? 0 : clk_get_rate(afe->clk_top_audio2),
+				 IS_ERR_OR_NULL(afe->clk_top_audio_eng2) ? 0 : clk_get_rate(afe->clk_top_audio_eng2),
+				 IS_ERR_OR_NULL(afe->clk_top_apll12_div3) ? 0 : clk_get_rate(afe->clk_top_apll12_div3));
+		}
+	}
+	if (!IS_ERR_OR_NULL(afe->clk_aud_dac_predis))
+		clk_prepare_enable(afe->clk_aud_dac_predis);
+	if (!IS_ERR_OR_NULL(afe->clk_aud_conn_i2s))
+		clk_prepare_enable(afe->clk_aud_conn_i2s);
+
 	return 0;
 
 err_aud_i2s3:
@@ -170,6 +225,15 @@ err_infra_26m:
 
 static void afe_disable_clocks(struct mt6785_afe_card *afe)
 {
+	if (!IS_ERR_OR_NULL(afe->clk_aud_conn_i2s)) clk_disable_unprepare(afe->clk_aud_conn_i2s);
+	if (!IS_ERR_OR_NULL(afe->clk_aud_dac_predis)) clk_disable_unprepare(afe->clk_aud_dac_predis);
+	if (!IS_ERR_OR_NULL(afe->clk_aud_apll2_tuner)) clk_disable_unprepare(afe->clk_aud_apll2_tuner);
+	if (!IS_ERR_OR_NULL(afe->clk_aud_24m)) clk_disable_unprepare(afe->clk_aud_24m);
+	if (!IS_ERR_OR_NULL(afe->clk_top_apll12_div3)) clk_disable_unprepare(afe->clk_top_apll12_div3);
+	if (!IS_ERR_OR_NULL(afe->clk_top_apll_i2s3)) clk_disable_unprepare(afe->clk_top_apll_i2s3);
+	if (!IS_ERR_OR_NULL(afe->clk_top_audio_eng2)) clk_disable_unprepare(afe->clk_top_audio_eng2);
+	if (!IS_ERR_OR_NULL(afe->clk_top_audio2)) clk_disable_unprepare(afe->clk_top_audio2);
+	if (!IS_ERR_OR_NULL(afe->clk_apll2)) clk_disable_unprepare(afe->clk_apll2);
 	clk_disable_unprepare(afe->clk_aud_i2s3);
 	clk_disable_unprepare(afe->clk_aud_dac);
 	clk_disable_unprepare(afe->clk_aud_afe);
@@ -210,11 +274,30 @@ static irqreturn_t mt6785_afe_irq_handler(int irq, void *dev_id)
 		return IRQ_NONE;
 
 	writel(BIT(0), afe->base + AFE_IRQ_MCU_CLR);
+	afe->irq_hits++;
 
 	if (afe->running && afe->substream)
 		snd_pcm_period_elapsed(afe->substream);
 
 	return IRQ_HANDLED;
+}
+
+static enum hrtimer_restart mt6785_poll_timer_fn(struct hrtimer *timer)
+{
+	struct mt6785_afe_card *afe = container_of(timer, struct mt6785_afe_card, poll_timer);
+
+	if (!afe->running || !afe->hw_enabled)
+		return HRTIMER_NORESTART;
+
+	if (readl(afe->base + AFE_IRQ_MCU_STATUS) & BIT(0)) {
+		writel(BIT(0), afe->base + AFE_IRQ_MCU_CLR);
+		afe->poll_hits++;
+		if (afe->substream)
+			snd_pcm_period_elapsed(afe->substream);
+	}
+
+	hrtimer_forward_now(timer, afe->poll_interval);
+	return HRTIMER_RESTART;
 }
 
 static int mt6785_pcm_open(struct snd_pcm_substream *substream)
@@ -230,6 +313,8 @@ static int mt6785_pcm_close(struct snd_pcm_substream *substream)
 {
 	struct mt6785_afe_card *afe = snd_pcm_substream_chip(substream);
 
+	afe->running = false;
+	hrtimer_cancel(&afe->poll_timer);
 	afe->substream = NULL;
 	return 0;
 }
@@ -262,13 +347,16 @@ static int mt6785_pcm_prepare(struct snd_pcm_substream *substream)
 
 	/* Route DL1 -> I2S3 (TFA9874 speaker) */
 	if (route_i2s3) {
+		/* Note: HD_EN (BIT 12) MUST stay 0 for TFA9874 to lock cleanly on MT6785 */
 		u32 i2s3 = (fs << I2S4_OUT_MODE_SFT) |
+			   BIT(17) | /* I2S_ONOFF_NOT_RESET_CK_ENABLE */
 			   (1 << I2S4_FMT_SFT) |
-			   (wlen << I2S4_WLEN_SFT) |
-			   (wlen << I2S4_HD_EN_SFT);
+			   (wlen << I2S4_WLEN_SFT);
 		writel(i2s3, afe->base + AFE_I2S_CON3);
 		afe_update_bits(afe, AFE_CONN0, BIT(I_DL1_CH1), BIT(I_DL1_CH1));
 		afe_update_bits(afe, AFE_CONN1, BIT(I_DL1_CH2), BIT(I_DL1_CH2));
+		/* Match 24-bit crossbar width for S32_LE playback */
+		afe_update_bits(afe, 0x006c, 0x3, wlen ? 0x3 : 0x0);
 	}
 
 	/* Route DL1 -> ADDA (MT6359 codec) */
@@ -288,11 +376,17 @@ static int mt6785_pcm_prepare(struct snd_pcm_substream *substream)
 	}
 
 	/* Configure IRQ0 period counter */
+	writel(0xffffffff, afe->base + AFE_IRQ_MCU_CLR);
 	writel(rt->period_size, afe->base + AFE_IRQ_MCU_CNT0);
 	afe_update_bits(afe, AFE_IRQ_MCU_CON1, 0xf << IRQ0_MCU_MODE_SFT,
 			fs << IRQ0_MCU_MODE_SFT);
 	afe_update_bits(afe, AFE_IRQ_MCU_EN, BIT(IRQ0_MCU_EN_SFT),
 			BIT(IRQ0_MCU_EN_SFT));
+	afe->poll_interval = ns_to_ktime(max_t(u64, 5000000ULL,
+					       div_u64((u64)rt->period_size * 500000000ULL,
+						       rt->rate ? rt->rate : 48000)));
+	afe->irq_hits = 0;
+	afe->poll_hits = 0;
 	return 0;
 }
 
@@ -329,6 +423,7 @@ static int mt6785_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
 		afe_update_bits(afe, AFE_IRQ_MCU_CON0, BIT(IRQ0_MCU_ON_SFT),
 				BIT(IRQ0_MCU_ON_SFT));
 		afe->running = true;
+		hrtimer_start(&afe->poll_timer, afe->poll_interval, HRTIMER_MODE_REL);
 		break;
 	case SNDRV_PCM_TRIGGER_STOP:
 	case SNDRV_PCM_TRIGGER_SUSPEND:
@@ -339,12 +434,16 @@ static int mt6785_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
 				BIT(DL_2_SRC_ON_TMP_CTL_PRE_SFT), 0);
 		afe_update_bits(afe, AFE_I2S_CON3, BIT(I2S_EN_SFT), 0);
 		afe_update_bits(afe, AFE_DAC_CON0, BIT(DL1_ON_SFT), 0);
+		dev_info(afe->dev, "playback stopped: irq_hits=%lu poll_hits=%lu cur=%#x\n",
+			 afe->irq_hits, afe->poll_hits, readl(afe->base + AFE_DL1_CUR));
 		break;
 	default:
 		ret = -EINVAL;
 		break;
 	}
 	spin_unlock_irqrestore(&afe->lock, flags);
+	if (cmd == SNDRV_PCM_TRIGGER_STOP || cmd == SNDRV_PCM_TRIGGER_SUSPEND)
+		hrtimer_try_to_cancel(&afe->poll_timer);
 	return ret;
 }
 
@@ -378,7 +477,7 @@ static int map_afe_irq(void)
 	struct device_node *gic_np;
 	struct irq_fwspec fwspec = { 0 };
 
-	gic_np = of_find_compatible_node(NULL, NULL, "arm,gic-v3");
+	gic_np = of_find_compatible_node(NULL, NULL, "mediatek,mt6785-sysirq");
 	if (!gic_np)
 		return -ENODEV;
 
@@ -426,6 +525,18 @@ static int mt6785_afe_probe(struct platform_device *pdev)
 	afe->clk_aud_afe    = get_of_clk_id("mediatek,mt6785-audsys", MT6785_CLK_AUD_AFE);
 	afe->clk_aud_dac    = get_of_clk_id("mediatek,mt6785-audsys", MT6785_CLK_AUD_DAC);
 	afe->clk_aud_i2s3   = get_of_clk_id("mediatek,mt6785-audsys", MT6785_CLK_AUD_I2S3);
+	afe->clk_aud_24m    = get_of_clk_id("mediatek,mt6785-audsys", MT6785_CLK_AUD_24M);
+	afe->clk_aud_apll2_tuner = get_of_clk_id("mediatek,mt6785-audsys", MT6785_CLK_AUD_APLL2_TUNER);
+	afe->clk_aud_dac_predis  = get_of_clk_id("mediatek,mt6785-audsys", 8);
+	afe->clk_aud_conn_i2s    = get_of_clk_id("mediatek,mt6785-audsys", 16);
+	afe->clk_apll2           = get_of_clk_id("mediatek,mt6785-apmixedsys", 11);
+	afe->clk_apll2_d8        = get_of_clk_id("mediatek,mt6785-topckgen", 40);
+	afe->clk_top_audio2      = get_of_clk_id("mediatek,mt6785-topckgen", 106);
+	afe->clk_top_audio_eng2  = get_of_clk_id("mediatek,mt6785-topckgen", 102);
+	afe->clk_top_apll_i2s3   = get_of_clk_id("mediatek,mt6785-topckgen", 118);
+	afe->clk_top_apll12_div3 = get_of_clk_id("mediatek,mt6785-topckgen", 124);
+
+	hrtimer_setup(&afe->poll_timer, mt6785_poll_timer_fn, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	dev_info(&pdev->dev,
 		 "clks: infra=%d infra26=%d top=%d intbus=%d afe=%d dac=%d i2s3=%d\n",
@@ -524,6 +635,7 @@ static void mt6785_afe_remove(struct platform_device *pdev)
 	struct mt6785_afe_card *afe = platform_get_drvdata(pdev);
 
 	if (afe->hw_enabled) {
+		hrtimer_cancel(&afe->poll_timer);
 		free_irq(afe->irq, afe);
 		afe_disable_clocks(afe);
 		pm_runtime_put_sync(&pdev->dev);
@@ -532,6 +644,16 @@ static void mt6785_afe_remove(struct platform_device *pdev)
 	if (afe->base)
 		iounmap(afe->base);
 	if (!IS_ERR_OR_NULL(afe->clk_aud_i2s3)) clk_put(afe->clk_aud_i2s3);
+	if (!IS_ERR_OR_NULL(afe->clk_aud_24m)) clk_put(afe->clk_aud_24m);
+	if (!IS_ERR_OR_NULL(afe->clk_aud_apll2_tuner)) clk_put(afe->clk_aud_apll2_tuner);
+	if (!IS_ERR_OR_NULL(afe->clk_aud_dac_predis)) clk_put(afe->clk_aud_dac_predis);
+	if (!IS_ERR_OR_NULL(afe->clk_aud_conn_i2s)) clk_put(afe->clk_aud_conn_i2s);
+	if (!IS_ERR_OR_NULL(afe->clk_top_apll12_div3)) clk_put(afe->clk_top_apll12_div3);
+	if (!IS_ERR_OR_NULL(afe->clk_top_apll_i2s3)) clk_put(afe->clk_top_apll_i2s3);
+	if (!IS_ERR_OR_NULL(afe->clk_top_audio_eng2)) clk_put(afe->clk_top_audio_eng2);
+	if (!IS_ERR_OR_NULL(afe->clk_top_audio2)) clk_put(afe->clk_top_audio2);
+	if (!IS_ERR_OR_NULL(afe->clk_apll2_d8)) clk_put(afe->clk_apll2_d8);
+	if (!IS_ERR_OR_NULL(afe->clk_apll2)) clk_put(afe->clk_apll2);
 	if (!IS_ERR_OR_NULL(afe->clk_aud_dac)) clk_put(afe->clk_aud_dac);
 	if (!IS_ERR_OR_NULL(afe->clk_aud_afe)) clk_put(afe->clk_aud_afe);
 	if (!IS_ERR_OR_NULL(afe->clk_top_intbus)) clk_put(afe->clk_top_intbus);
