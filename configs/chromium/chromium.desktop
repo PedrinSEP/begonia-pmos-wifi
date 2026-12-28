@@ -1,0 +1,21 @@
+[Desktop Entry]
+Version=1.0
+Name=Chromium
+GenericName=Navegador Web
+Comment=Navegador Web adaptado para toque (mobile)
+Exec=/usr/local/bin/chromium-mobile %U
+StartupNotify=true
+Terminal=false
+Icon=chromium
+Type=Application
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+Actions=new-window;new-private-window;
+
+[Desktop Action new-window]
+Name=Nova aba
+Exec=/usr/local/bin/chromium-mobile
+
+[Desktop Action new-private-window]
+Name=Nova janela anônima
+Exec=/usr/local/bin/chromium-mobile --incognito

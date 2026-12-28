@@ -50,7 +50,7 @@ Replaced `lisgd` + ephemeral script (which destroyed its `uinput` device in 50 m
 | Calendar | `calindori` | **`gnome-calendar`** (`libadwaita`) |
 | Resource monitor | `plasma-systemmonitor` | **`gnome-usage`** (`libadwaita`) |
 | Music player | `elisa` (removed 36 desktop deps: VLC, JACK, `ffmpeg7`) | **`Mornye 5.6.1 aarch64`** Flatpak + 9 `.sflx` extensions |
-| Browser & WebApps | `firefox` and `epiphany` (WhatsApp rejected UA) | **`angelfish`** (native Plasma Mobile; all 4 `webapp-*.desktop` migrated) |
+| Default browser | `firefox`, `epiphany`, 4 `webapp-*.desktop` removed & `angelfish` hidden | **`chromium 159`** (`chromium-mobile`, Wayland + touch + `1.2` scale = `450px` mobile layout) |
 | Voice recorder | — | Kept **`krecorder`** (modern Kirigami, better than GTK3 `gnome-sound-recorder-42`) |
 
 **Hidden duplicate launchers** (`NoDisplay=true` in `~/.local/share/applications/`):
