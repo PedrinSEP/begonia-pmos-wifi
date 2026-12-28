@@ -16,13 +16,17 @@
   - Clock: **`CLK_INFRA_THERM = 9`** (`include/dt-bindings/clock/mediatek,mt6785-clk.h`).
   - Reset: **`MT6785_INFRA_THERM_CTRL_RST = 0`** (`include/dt-bindings/reset/mediatek,mt6785-resets.h`).
 
-## Status atualizado — patch pronto!
+## Status atualizado — **100% VERIFICADO EM HARDWARE REAL!**
 
-Patch criado em **[patches/0022-mt6785-lvts-thermal.dtsi](../patches/0022-mt6785-lvts-thermal.dtsi)** com os endereços, IRQ e offsets **exatos** extraídos de `xiaomi-begonia-dev/android_kernel_xiaomi_mt6785` (`fifteen`):
-- `efuse@11c10000` (3 células: `0x1b0/0x4`, `0x1c8/0x8`, `0x93c/0x1c` — encaixe byte a byte em `mt6785_lvts_data_ctrl`!)
-- `thermal-sensor@1100b000`, `GIC_SPI 100 IRQ_TYPE_LEVEL_LOW`, `CLK_INFRA_THERM` (`9`), `MT6785_INFRA_THERM_CTRL_RST` (`0`).
-
-### Próximo passo seguro
-1. Fazer backup completo do `/dev/sdc34` antes de aplicar o `0022` e gravar `boot.img`.
-2. Conferir polaridade do `GIC_SPI 100` (`LEVEL_LOW` vs `LEVEL_HIGH`) no primeiro probe.
-3. Validar `/sys/class/thermal/thermal_zone*/temp` (~30–50 °C em idle).
+Patch aplicado no `/dev/sdc34` (backup em `boot-backup-pre-thermal-dtb.img`), usando **[patches/0022-mt6785-lvts-thermal.dtsi](../patches/0022-mt6785-lvts-thermal.dtsi)** com endereços, IRQ e offsets **exatos** de `xiaomi-begonia-dev/android_kernel_xiaomi_mt6785` (`fifteen`):
+- **`efuse@11c10000` (`nvmem_mtk_efuse` → `nvmem0`):** leitura real confirmada de fábrica:
+  - `0x1b0` (`golden_temp`): **`0xa880003c`** (`60 °C`)
+  - `0x1c8` (`big0`): **`0x00004bcc`** (`19404`)
+  - `0x1cc` (`big1`): **`0x15004bcb`** (`19403`)
+  - `0x93c` (`lit0`): **`0xab004bb1`** (`19377`)
+  - `0x948` (`gpu0`): **`0xad004bc2`** (`19394`)
+- **`thermal-sensor@1100b000` (`lvts_thermal`, `GIC_SPI 100 IRQ_TYPE_LEVEL_LOW`, `CLK_INFRA_THERM=9`, `MT6785_INFRA_THERM_CTRL_RST=0`):**
+  - `thermal_zone0` (`cpu-big0-thermal`): **`71.8 °C`** (boot) → **`58.5 °C`** (idle!)
+  - `thermal_zone1` (`cpu-little0-thermal`): **`68.2 °C`** (boot) → **`59.0 °C`** (idle!)
+  - `thermal_zone2` (`gpu0-thermal`): **`57.6 °C`** (boot) → **`55.1 °C`** (idle!)
+- **`0` unidades falhando** (sistema e usuário); Wi-Fi, BT, IR, `begonia-mic-init` e `begonia-jackd` seguem 100% intactos!
