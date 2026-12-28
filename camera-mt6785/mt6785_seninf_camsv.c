@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Safe-probe Phase 1c driver for MT6785 SENINF + MIPI RX ANA + CAMSV1
+ * Safe-probe Phase 1g driver for MT6785 SENINF + MIPI RX ANA + CAMSV1
  * on Xiaomi Redmi Note 8 Pro (xiaomi-begonia, mainline 6.16.4).
  *
  * Strictly based on docs/CAMERA-BRINGUP-PHASE1.md:
@@ -16,8 +16,11 @@
  *                       or /dev/video* nodes.
  */
 
+#include <linux/bits.h>
 #include <linux/clk.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/ktime.h>
 #include <linux/list.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -68,10 +71,25 @@
 #define MIPI_RX_ANA_CSI1A_OFFSET	0x1000
 #define MIPI_RX_ANA_CSI2A_OFFSET	0x2000
 
-#define CAMSV_MODULE_EN_OFFSET		0x0010
-#define CAMSV_FMT_SEL_OFFSET		0x0014
-#define CAMSV_INT_EN_OFFSET		0x0018
-#define CAMSV_INT_STATUS_OFFSET		0x001c
+/*
+ * CAMSV1 register offsets (base 0x1a050000).
+ * NOTE: Not yet confirmed verbatim against stock MT6785 camsv_reg.h;
+ * keep all DMA/TG programming disabled until verified on hardware/headers.
+ */
+#define CAMSV_DMA_EN			0x000c /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_MODULE_EN			0x0010 /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_FMT_SEL			0x0014 /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_INT_EN			0x0018 /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_INT_STATUS		0x001c /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_IMGO_BASE_ADDR		0x0220 /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_IMGO_OFST_ADDR		0x0228 /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_IMGO_XSIZE		0x0230 /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_IMGO_YSIZE		0x0234 /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_IMGO_STRIDE		0x0238 /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_VF_CON			0x0414 /* TODO: verify vs MT6785 camsv_reg.h */
+
+#define CAMSV_INT_PASS1_DON_ST		BIT(10) /* TODO: verify vs MT6785 camsv_reg.h */
+#define CAMSV_VF_CON_VFDATA_EN		BIT(0)  /* TODO: verify vs MT6785 camsv_reg.h */
 
 /*
  * Target sensor (ov8856 ultrawide, cam2 / camera_main_two) hardware reference:
@@ -160,11 +178,12 @@ struct mt6785_seninf_camsv {
 	bool clks_enabled;
 
 	int irq;
+	bool irq_requested;
 	bool pm_enabled;
 
 	struct mt6785_csi2_cfg csi2_cfg;
 
-	/* V4L2 + Phase 1c async/vb2 scaffolds (registered only when register_v4l2=1) */
+	/* V4L2 + Phase 1g async/vb2 scaffolds (registered only when register_v4l2=1) */
 	struct mutex v4l2_lock;
 	struct v4l2_device v4l2_dev;
 	struct video_device vdev;
@@ -181,8 +200,10 @@ struct mt6785_seninf_camsv {
 #if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
 	struct vb2_queue vb2_q;
 	spinlock_t buf_lock;
-	struct list_head buf_list;
+	struct list_head queued_list;
+	struct mt6785_cam_buf *active_buf;
 	unsigned int sequence;
+	bool streaming;
 	bool vb2_initialized;
 #endif
 };
@@ -358,12 +379,65 @@ static int mt6785_cam_map_and_dump(struct mt6785_seninf_camsv *priv)
 		 readl(priv->mipi_rx_base + MIPI_RX_ANA_CSI2A_OFFSET));
 
 	dev_info(dev, "camsv1 regs: en[+0x10]=0x%08x fmt[+0x14]=0x%08x int_en[+0x18]=0x%08x int_st[+0x1c]=0x%08x\n",
-		 readl(priv->camsv1_base + CAMSV_MODULE_EN_OFFSET),
-		 readl(priv->camsv1_base + CAMSV_FMT_SEL_OFFSET),
-		 readl(priv->camsv1_base + CAMSV_INT_EN_OFFSET),
-		 readl(priv->camsv1_base + CAMSV_INT_STATUS_OFFSET));
+		 readl(priv->camsv1_base + CAMSV_MODULE_EN),
+		 readl(priv->camsv1_base + CAMSV_FMT_SEL),
+		 readl(priv->camsv1_base + CAMSV_INT_EN),
+		 readl(priv->camsv1_base + CAMSV_INT_STATUS));
 
 	return 0;
+}
+
+/* --- Phase 1g CAMSV1 IRQ handler scaffold (GIC_SPI 279) --- */
+
+static irqreturn_t mt6785_camsv1_irq_handler(int irq, void *dev_id)
+{
+	struct mt6785_seninf_camsv *priv = dev_id;
+	u32 status;
+
+	if (!priv->camsv1_base)
+		return IRQ_NONE;
+
+	status = readl(priv->camsv1_base + CAMSV_INT_STATUS);
+	if (!status)
+		return IRQ_NONE;
+
+	/*
+	 * Clear pending CAMSV1 interrupt status bits.
+	 * TODO: verify whether CAMSV_INT_STATUS is W1C or read-to-clear
+	 * against stock MT6785 camsv_reg.h.
+	 */
+	writel(status, priv->camsv1_base + CAMSV_INT_STATUS);
+
+#if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
+	{
+		struct mt6785_cam_buf *done_buf;
+		struct mt6785_cam_buf *next_buf;
+		unsigned long flags;
+
+		spin_lock_irqsave(&priv->buf_lock, flags);
+		if (priv->streaming && priv->active_buf) {
+			done_buf = priv->active_buf;
+			done_buf->vb.vb2_buf.timestamp = ktime_get_ns();
+			done_buf->vb.sequence = priv->sequence++;
+			done_buf->vb.field = V4L2_FIELD_NONE;
+			vb2_buffer_done(&done_buf->vb.vb2_buf,
+					VB2_BUF_STATE_DONE);
+
+			if (!list_empty(&priv->queued_list)) {
+				next_buf = list_first_entry(&priv->queued_list,
+							    struct mt6785_cam_buf,
+							    list);
+				list_del_init(&next_buf->list);
+				priv->active_buf = next_buf;
+			} else {
+				priv->active_buf = NULL;
+			}
+		}
+		spin_unlock_irqrestore(&priv->buf_lock, flags);
+	}
+#endif
+
+	return IRQ_HANDLED;
 }
 
 /* --- Phase 1c v4l2-async notifier scaffold (ov8856 @ i2c7 0x10) --- */
@@ -493,7 +567,7 @@ static void mt6785_cam_async_unregister(struct mt6785_seninf_camsv *priv)
 }
 #endif
 
-/* --- Phase 1c vb2_dma_contig capture queue scaffold --- */
+/* --- Phase 1g vb2_dma_contig capture queue scaffold --- */
 
 #if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
 static void mt6785_vb2_return_all_buffers(struct mt6785_seninf_camsv *priv,
@@ -503,8 +577,12 @@ static void mt6785_vb2_return_all_buffers(struct mt6785_seninf_camsv *priv,
 	unsigned long flags;
 
 	spin_lock_irqsave(&priv->buf_lock, flags);
-	list_for_each_entry_safe(buf, tmp, &priv->buf_list, list) {
-		list_del(&buf->list);
+	if (priv->active_buf) {
+		vb2_buffer_done(&priv->active_buf->vb.vb2_buf, state);
+		priv->active_buf = NULL;
+	}
+	list_for_each_entry_safe(buf, tmp, &priv->queued_list, list) {
+		list_del_init(&buf->list);
 		vb2_buffer_done(&buf->vb.vb2_buf, state);
 	}
 	spin_unlock_irqrestore(&priv->buf_lock, flags);
@@ -557,13 +635,18 @@ static void mt6785_vb2_buf_queue(struct vb2_buffer *vb)
 	buf->dma_addr = vb2_dma_contig_plane_dma_addr(vb, 0);
 
 	spin_lock_irqsave(&priv->buf_lock, flags);
-	list_add_tail(&buf->list, &priv->buf_list);
+	if (priv->streaming && !priv->active_buf)
+		priv->active_buf = buf;
+	else
+		list_add_tail(&buf->list, &priv->queued_list);
 	spin_unlock_irqrestore(&priv->buf_lock, flags);
 }
 
 static int mt6785_vb2_start_streaming(struct vb2_queue *q, unsigned int count)
 {
 	struct mt6785_seninf_camsv *priv = vb2_get_drv_priv(q);
+	struct mt6785_cam_buf *first_buf = NULL;
+	unsigned long flags;
 
 	if (!enable_hw) {
 		dev_warn(priv->dev,
@@ -572,24 +655,44 @@ static int mt6785_vb2_start_streaming(struct vb2_queue *q, unsigned int count)
 		return -ENODEV;
 	}
 
+	spin_lock_irqsave(&priv->buf_lock, flags);
 	priv->sequence = 0;
+	if (!priv->active_buf && !list_empty(&priv->queued_list)) {
+		first_buf = list_first_entry(&priv->queued_list,
+					     struct mt6785_cam_buf, list);
+		list_del_init(&first_buf->list);
+		priv->active_buf = first_buf;
+	}
+	priv->streaming = true;
+	spin_unlock_irqrestore(&priv->buf_lock, flags);
 
 	/*
-	 * Phase 1c DMA scaffold: zero unsafe MMIO writes until CAMSV1 TG/IMGO
-	 * register bitfields and GIC_SPI 279 IRQ handler are verified.
+	 * Phase 1g DMA scaffold: active_buf + queued_list + IRQ handler are
+	 * wired; defer programming CAMSV_IMGO_BASE_ADDR / XSIZE / YSIZE /
+	 * STRIDE / CAMSV_MODULE_EN / CAMSV_DMA_EN / CAMSV_INT_EN / CAMSV_VF_CON
+	 * until offsets are verified against stock MT6785 camsv_reg.h.
 	 */
 	dev_info(priv->dev,
-		 "vb2_dma_contig start_streaming scaffold (queued=%u, %ux%u, no MMIO writes yet)\n",
-		 count, priv->pix_fmt.width, priv->pix_fmt.height);
+		 "vb2_dma_contig start_streaming (Phase 1g, queued=%u, %ux%u, active_dma=%pad, irq=%d)\n",
+		 count, priv->pix_fmt.width, priv->pix_fmt.height,
+		 first_buf ? &first_buf->dma_addr : NULL, priv->irq);
 	return 0;
 }
 
 static void mt6785_vb2_stop_streaming(struct vb2_queue *q)
 {
 	struct mt6785_seninf_camsv *priv = vb2_get_drv_priv(q);
+	unsigned long flags;
+
+	spin_lock_irqsave(&priv->buf_lock, flags);
+	priv->streaming = false;
+	spin_unlock_irqrestore(&priv->buf_lock, flags);
+
+	if (priv->irq_requested && priv->irq > 0)
+		synchronize_irq(priv->irq);
 
 	mt6785_vb2_return_all_buffers(priv, VB2_BUF_STATE_ERROR);
-	dev_info(priv->dev, "vb2_dma_contig stop_streaming scaffold\n");
+	dev_info(priv->dev, "vb2_dma_contig stop_streaming (Phase 1g)\n");
 }
 
 static const struct vb2_ops mt6785_vb2_ops = {
@@ -606,9 +709,6 @@ static int mt6785_cam_vb2_init(struct mt6785_seninf_camsv *priv)
 {
 	struct vb2_queue *q = &priv->vb2_q;
 	int ret;
-
-	spin_lock_init(&priv->buf_lock);
-	INIT_LIST_HEAD(&priv->buf_list);
 
 	q->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
 	q->io_modes = VB2_MMAP | VB2_DMABUF;
@@ -673,7 +773,7 @@ static int mt6785_vidioc_querycap(struct file *file, void *fh,
 	struct mt6785_seninf_camsv *priv = video_drvdata(file);
 
 	strscpy(cap->driver, MT6785_CAM_DRV_NAME, sizeof(cap->driver));
-	strscpy(cap->card, "MT6785 SENINF/CAMSV1 (Phase 1c)", sizeof(cap->card));
+	strscpy(cap->card, "MT6785 SENINF/CAMSV1 (Phase 1g)", sizeof(cap->card));
 	snprintf(cap->bus_info, sizeof(cap->bus_info), "platform:%s",
 		 dev_name(priv->dev));
 	return 0;
@@ -804,7 +904,7 @@ static int mt6785_cam_v4l2_register(struct mt6785_seninf_camsv *priv)
 	priv->vdev_registered = true;
 
 	dev_info(priv->dev,
-		 "registered V4L2 node /dev/%s (Phase 1c, vb2_dma_contig=%d, v4l2_async=%d)\n",
+		 "registered V4L2 node /dev/%s (Phase 1g, vb2_dma_contig=%d, v4l2_async=%d)\n",
 		 video_device_node_name(vdev),
 		 IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG),
 		 IS_ENABLED(CONFIG_V4L2_ASYNC));
@@ -915,11 +1015,17 @@ static int mt6785_seninf_camsv_probe(struct platform_device *pdev)
 	if (match_data)
 		priv->role = (enum mt6785_cam_role)(uintptr_t)match_data;
 	priv->irq = -ENXIO;
+#if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
+	spin_lock_init(&priv->buf_lock);
+	INIT_LIST_HEAD(&priv->queued_list);
+	priv->active_buf = NULL;
+	priv->streaming = false;
+#endif
 	mt6785_csi2_init_default_cfg(&priv->csi2_cfg);
 
 	platform_set_drvdata(pdev, priv);
 
-	dev_info(dev, "probe role=%s enable_hw=%d register_v4l2=%d (Phase 1c)\n",
+	dev_info(dev, "probe role=%s enable_hw=%d register_v4l2=%d (Phase 1g)\n",
 		 priv->role == MT6785_CAM_ROLE_CAMSV ? "camsv" : "seninf",
 		 enable_hw, register_v4l2);
 
@@ -937,11 +1043,6 @@ static int mt6785_seninf_camsv_probe(struct platform_device *pdev)
 		if (ret)
 			return ret;
 
-		priv->irq = platform_get_irq_optional(pdev, 0);
-		if (priv->irq > 0)
-			dev_info(dev, "DT IRQ=%d (expected CAMSV1 GIC_SPI %d)\n",
-				 priv->irq, MT6785_CAMSV1_IRQ_SPI);
-
 		mt6785_mipi_rx_prepare_stub(priv);
 		mt6785_seninf_mux_route_stub(priv);
 
@@ -950,11 +1051,31 @@ static int mt6785_seninf_camsv_probe(struct platform_device *pdev)
 			mt6785_cam_power_off(priv);
 			return ret;
 		}
+
+		priv->irq = platform_get_irq_optional(pdev, 0);
+		if (priv->irq > 0) {
+			dev_info(dev, "DT IRQ=%d (expected CAMSV1 GIC_SPI %d)\n",
+				 priv->irq, MT6785_CAMSV1_IRQ_SPI);
+			ret = devm_request_irq(dev, priv->irq,
+					       mt6785_camsv1_irq_handler,
+					       0, dev_name(dev), priv);
+			if (ret) {
+				dev_err(dev, "failed to request IRQ %d: %d\n",
+					priv->irq, ret);
+				mt6785_cam_power_off(priv);
+				return ret;
+			}
+			priv->irq_requested = true;
+		}
 	}
 
 	if (register_v4l2) {
 		ret = mt6785_cam_v4l2_register(priv);
 		if (ret) {
+			if (priv->irq_requested && priv->irq > 0) {
+				devm_free_irq(dev, priv->irq, priv);
+				priv->irq_requested = false;
+			}
 			if (enable_hw)
 				mt6785_cam_power_off(priv);
 			return ret;
@@ -962,12 +1083,11 @@ static int mt6785_seninf_camsv_probe(struct platform_device *pdev)
 	}
 
 	/*
-	 * TODO (Phase 1d / real hardware streaming):
-	 *   - Enable CONFIG_VIDEOBUF2_DMA_CONTIG + CONFIG_VIDEO_OV8856 in
-	 *     kernel 6.16.4 config and apply validated DT nodes.
-	 *   - Wire IOMMU larb6 (M4U_PORT_CAM_IMGO), program CAMSV_TG_SEN_MODE,
-	 *     CAMSV_TG_SEN_GRAB_PXL/LIN, CAMSV_IMGO_BASE_ADDR/STRIDE/XSIZE/YSIZE
-	 *     and handle IRQ GIC_SPI 279 to complete queued vb2 buffers.
+	 * TODO (Phase 1h / real hardware streaming):
+	 *   - Verify CAMSV_* register offsets & bitfields against stock MT6785
+	 *     camsv_reg.h before enabling DMA/TG register writes in
+	 *     start_streaming() / stop_streaming().
+	 *   - Wire IOMMU larb6 (M4U_PORT_CAM_IMGO) and SENINF->CAMSV1 mux.
 	 */
 
 	return 0;
@@ -979,10 +1099,14 @@ static void mt6785_seninf_camsv_remove(struct platform_device *pdev)
 
 	if (priv) {
 		mt6785_cam_v4l2_unregister(priv);
+		if (priv->irq_requested && priv->irq > 0) {
+			devm_free_irq(&pdev->dev, priv->irq, priv);
+			priv->irq_requested = false;
+		}
 		mt6785_cam_power_off(priv);
 	}
 
-	dev_info(&pdev->dev, "removed MT6785 camera Phase 1c driver\n");
+	dev_info(&pdev->dev, "removed MT6785 camera Phase 1g driver\n");
 }
 
 static const struct of_device_id mt6785_seninf_camsv_of_match[] = {
@@ -1012,4 +1136,4 @@ module_platform_driver(mt6785_seninf_camsv_driver);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("begonia-pmos-wifi");
-MODULE_DESCRIPTION("MT6785 Camera Phase 1c driver (SENINF + MIPI RX + CAMSV1 + v4l2-async + vb2 scaffold)");
+MODULE_DESCRIPTION("MT6785 Camera Phase 1g driver (SENINF + MIPI RX + CAMSV1 IRQ/DMA + v4l2-async + vb2 scaffold)");
