@@ -28,9 +28,9 @@
 #include <dt-bindings/clock/mediatek,mt6785-clk.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
-#include <dt-bindings/memory/mt6785-larb-port.h>
-#include <dt-bindings/pinctrl/mt6785-pinfunc.h>
-#include <dt-bindings/power/mt6785-power.h>
+#include <dt-bindings/memory/mediatek,mt6785-memory-port.h>
+#include <dt-bindings/pinctrl/mediatek,mt6785-pinfunc.h>
+#include <dt-bindings/power/mediatek,mt6785-power.h>
 
 &{/soc} {
 	camsv: camsv@1a050000 {
