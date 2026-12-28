@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Safe-probe Phase 1b driver for MT6785 SENINF + MIPI RX ANA + CAMSV1
+ * Safe-probe Phase 1c driver for MT6785 SENINF + MIPI RX ANA + CAMSV1
  * on Xiaomi Redmi Note 8 Pro (xiaomi-begonia, mainline 6.16.4).
  *
  * Strictly based on docs/CAMERA-BRINGUP-PHASE1.md:
@@ -12,22 +12,34 @@
  *
  * Safe defaults:
  *   - enable_hw=0     : NEVER touches MMIO registers, clocks, or power domains.
- *   - register_v4l2=0 : NEVER registers v4l2_device or /dev/video* nodes.
+ *   - register_v4l2=0 : NEVER registers v4l2_device, async notifier, vb2_queue,
+ *                       or /dev/video* nodes.
  */
 
 #include <linux/clk.h>
 #include <linux/io.h>
+#include <linux/list.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/property.h>
+#include <linux/spinlock.h>
 #include <linux/types.h>
 #include <linux/videodev2.h>
 #include <media/v4l2-dev.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-fh.h>
 #include <media/v4l2-ioctl.h>
+#if IS_ENABLED(CONFIG_V4L2_ASYNC)
+#include <media/v4l2-async.h>
+#include <media/v4l2-subdev.h>
+#endif
+#if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
+#include <media/videobuf2-dma-contig.h>
+#include <media/videobuf2-v4l2.h>
+#endif
 
 #define MT6785_CAM_DRV_NAME		"mt6785-seninf-camsv"
 
@@ -127,6 +139,14 @@ struct mt6785_csi2_cfg {
 	u64 link_freq_hz;
 };
 
+#if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
+struct mt6785_cam_buf {
+	struct vb2_v4l2_buffer vb;
+	struct list_head list;
+	dma_addr_t dma_addr;
+};
+#endif
+
 struct mt6785_seninf_camsv {
 	struct device *dev;
 	enum mt6785_cam_role role;
@@ -144,13 +164,27 @@ struct mt6785_seninf_camsv {
 
 	struct mt6785_csi2_cfg csi2_cfg;
 
-	/* Minimal V4L2 skeleton (registered only when register_v4l2=1) */
+	/* V4L2 + Phase 1c async/vb2 scaffolds (registered only when register_v4l2=1) */
 	struct mutex v4l2_lock;
 	struct v4l2_device v4l2_dev;
 	struct video_device vdev;
 	struct v4l2_pix_format pix_fmt;
 	bool v4l2_registered;
 	bool vdev_registered;
+
+#if IS_ENABLED(CONFIG_V4L2_ASYNC)
+	struct v4l2_async_notifier notifier;
+	struct v4l2_subdev *sensor_sd;
+	bool notifier_registered;
+#endif
+
+#if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
+	struct vb2_queue vb2_q;
+	spinlock_t buf_lock;
+	struct list_head buf_list;
+	unsigned int sequence;
+	bool vb2_initialized;
+#endif
 };
 
 static int mt6785_cam_clks_get_optional(struct mt6785_seninf_camsv *priv)
@@ -332,7 +366,293 @@ static int mt6785_cam_map_and_dump(struct mt6785_seninf_camsv *priv)
 	return 0;
 }
 
-/* --- Minimal V4L2 skeleton (Phase 1b, guarded by register_v4l2=1) --- */
+/* --- Phase 1c v4l2-async notifier scaffold (ov8856 @ i2c7 0x10) --- */
+
+#if IS_ENABLED(CONFIG_V4L2_ASYNC)
+static int mt6785_cam_async_bound(struct v4l2_async_notifier *notifier,
+				  struct v4l2_subdev *subdev,
+				  struct v4l2_async_connection *asc)
+{
+	struct mt6785_seninf_camsv *priv =
+		container_of(notifier, struct mt6785_seninf_camsv, notifier);
+
+	priv->sensor_sd = subdev;
+	dev_info(priv->dev,
+		 "v4l2-async bound subdev '%s' (target ov8856 @ i2c%u 0x%02x)\n",
+		 subdev->name, OV8856_I2C_BUS, OV8856_I2C_ADDR);
+	return 0;
+}
+
+static void mt6785_cam_async_unbind(struct v4l2_async_notifier *notifier,
+				    struct v4l2_subdev *subdev,
+				    struct v4l2_async_connection *asc)
+{
+	struct mt6785_seninf_camsv *priv =
+		container_of(notifier, struct mt6785_seninf_camsv, notifier);
+
+	if (priv->sensor_sd == subdev)
+		priv->sensor_sd = NULL;
+
+	dev_info(priv->dev, "v4l2-async unbound subdev '%s'\n", subdev->name);
+}
+
+static int mt6785_cam_async_complete(struct v4l2_async_notifier *notifier)
+{
+	struct mt6785_seninf_camsv *priv =
+		container_of(notifier, struct mt6785_seninf_camsv, notifier);
+	int ret;
+
+	ret = v4l2_device_register_subdev_nodes(&priv->v4l2_dev);
+	if (ret) {
+		dev_err(priv->dev,
+			"failed to register v4l2 subdev nodes: %d\n", ret);
+		return ret;
+	}
+
+	dev_info(priv->dev, "v4l2-async notifier complete\n");
+	return 0;
+}
+
+static const struct v4l2_async_notifier_operations mt6785_cam_async_ops = {
+	.bound = mt6785_cam_async_bound,
+	.unbind = mt6785_cam_async_unbind,
+	.complete = mt6785_cam_async_complete,
+};
+
+static int mt6785_cam_async_register(struct mt6785_seninf_camsv *priv)
+{
+	struct fwnode_handle *fwnode = dev_fwnode(priv->dev);
+	struct fwnode_handle *ep;
+	unsigned int num_eps = 0;
+	int ret;
+
+	ep = fwnode ? fwnode_graph_get_next_endpoint(fwnode, NULL) : NULL;
+	if (!ep) {
+		if (enable_hw)
+			dev_info(priv->dev,
+				 "v4l2-async: no DT endpoints found; skipping notifier (target ov8856 @ i2c%u 0x%02x)\n",
+				 OV8856_I2C_BUS, OV8856_I2C_ADDR);
+		return 0;
+	}
+
+	v4l2_async_nf_init(&priv->notifier, &priv->v4l2_dev);
+
+	for (; ep; ep = fwnode_graph_get_next_endpoint(fwnode, ep)) {
+		struct v4l2_async_connection *asc;
+
+		asc = v4l2_async_nf_add_fwnode_remote(&priv->notifier, ep,
+						      struct v4l2_async_connection);
+		if (IS_ERR(asc)) {
+			ret = PTR_ERR(asc);
+			dev_err(priv->dev,
+				"failed to add remote async endpoint: %d\n",
+				ret);
+			fwnode_handle_put(ep);
+			v4l2_async_nf_cleanup(&priv->notifier);
+			return ret;
+		}
+		num_eps++;
+	}
+
+	priv->notifier.ops = &mt6785_cam_async_ops;
+	ret = v4l2_async_nf_register(&priv->notifier);
+	if (ret) {
+		dev_err(priv->dev,
+			"failed to register v4l2-async notifier: %d\n", ret);
+		v4l2_async_nf_cleanup(&priv->notifier);
+		return ret;
+	}
+
+	priv->notifier_registered = true;
+	dev_info(priv->dev,
+		 "registered v4l2-async notifier with %u endpoint(s) (target ov8856 @ i2c%u 0x%02x)\n",
+		 num_eps, OV8856_I2C_BUS, OV8856_I2C_ADDR);
+	return 0;
+}
+
+static void mt6785_cam_async_unregister(struct mt6785_seninf_camsv *priv)
+{
+	if (!priv->notifier_registered)
+		return;
+
+	v4l2_async_nf_unregister(&priv->notifier);
+	v4l2_async_nf_cleanup(&priv->notifier);
+	priv->notifier_registered = false;
+	priv->sensor_sd = NULL;
+}
+#else
+static int mt6785_cam_async_register(struct mt6785_seninf_camsv *priv)
+{
+	dev_info(priv->dev,
+		 "CONFIG_V4L2_ASYNC disabled; skipping async sensor notifier\n");
+	return 0;
+}
+
+static void mt6785_cam_async_unregister(struct mt6785_seninf_camsv *priv)
+{
+}
+#endif
+
+/* --- Phase 1c vb2_dma_contig capture queue scaffold --- */
+
+#if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
+static void mt6785_vb2_return_all_buffers(struct mt6785_seninf_camsv *priv,
+					  enum vb2_buffer_state state)
+{
+	struct mt6785_cam_buf *buf, *tmp;
+	unsigned long flags;
+
+	spin_lock_irqsave(&priv->buf_lock, flags);
+	list_for_each_entry_safe(buf, tmp, &priv->buf_list, list) {
+		list_del(&buf->list);
+		vb2_buffer_done(&buf->vb.vb2_buf, state);
+	}
+	spin_unlock_irqrestore(&priv->buf_lock, flags);
+}
+
+static int mt6785_vb2_queue_setup(struct vb2_queue *q,
+				  unsigned int *num_buffers,
+				  unsigned int *num_planes,
+				  unsigned int sizes[],
+				  struct device *alloc_devs[])
+{
+	struct mt6785_seninf_camsv *priv = vb2_get_drv_priv(q);
+	unsigned int size = priv->pix_fmt.sizeimage;
+
+	if (*num_planes) {
+		if (*num_planes != 1 || sizes[0] < size)
+			return -EINVAL;
+		return 0;
+	}
+
+	*num_planes = 1;
+	sizes[0] = size;
+	return 0;
+}
+
+static int mt6785_vb2_buf_prepare(struct vb2_buffer *vb)
+{
+	struct mt6785_seninf_camsv *priv = vb2_get_drv_priv(vb->vb2_queue);
+	unsigned int size = priv->pix_fmt.sizeimage;
+
+	if (vb2_plane_size(vb, 0) < size) {
+		dev_err(priv->dev,
+			"vb2 buffer too small (%lu < %u)\n",
+			vb2_plane_size(vb, 0), size);
+		return -EINVAL;
+	}
+
+	vb2_set_plane_payload(vb, 0, size);
+	return 0;
+}
+
+static void mt6785_vb2_buf_queue(struct vb2_buffer *vb)
+{
+	struct mt6785_seninf_camsv *priv = vb2_get_drv_priv(vb->vb2_queue);
+	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
+	struct mt6785_cam_buf *buf =
+		container_of(vbuf, struct mt6785_cam_buf, vb);
+	unsigned long flags;
+
+	buf->dma_addr = vb2_dma_contig_plane_dma_addr(vb, 0);
+
+	spin_lock_irqsave(&priv->buf_lock, flags);
+	list_add_tail(&buf->list, &priv->buf_list);
+	spin_unlock_irqrestore(&priv->buf_lock, flags);
+}
+
+static int mt6785_vb2_start_streaming(struct vb2_queue *q, unsigned int count)
+{
+	struct mt6785_seninf_camsv *priv = vb2_get_drv_priv(q);
+
+	if (!enable_hw) {
+		dev_warn(priv->dev,
+			 "vb2 start_streaming refused: enable_hw=0 (safe mode)\n");
+		mt6785_vb2_return_all_buffers(priv, VB2_BUF_STATE_QUEUED);
+		return -ENODEV;
+	}
+
+	priv->sequence = 0;
+
+	/*
+	 * Phase 1c DMA scaffold: zero unsafe MMIO writes until CAMSV1 TG/IMGO
+	 * register bitfields and GIC_SPI 279 IRQ handler are verified.
+	 */
+	dev_info(priv->dev,
+		 "vb2_dma_contig start_streaming scaffold (queued=%u, %ux%u, no MMIO writes yet)\n",
+		 count, priv->pix_fmt.width, priv->pix_fmt.height);
+	return 0;
+}
+
+static void mt6785_vb2_stop_streaming(struct vb2_queue *q)
+{
+	struct mt6785_seninf_camsv *priv = vb2_get_drv_priv(q);
+
+	mt6785_vb2_return_all_buffers(priv, VB2_BUF_STATE_ERROR);
+	dev_info(priv->dev, "vb2_dma_contig stop_streaming scaffold\n");
+}
+
+static const struct vb2_ops mt6785_vb2_ops = {
+	.queue_setup = mt6785_vb2_queue_setup,
+	.buf_prepare = mt6785_vb2_buf_prepare,
+	.buf_queue = mt6785_vb2_buf_queue,
+	.start_streaming = mt6785_vb2_start_streaming,
+	.stop_streaming = mt6785_vb2_stop_streaming,
+	.wait_prepare = vb2_ops_wait_prepare,
+	.wait_finish = vb2_ops_wait_finish,
+};
+
+static int mt6785_cam_vb2_init(struct mt6785_seninf_camsv *priv)
+{
+	struct vb2_queue *q = &priv->vb2_q;
+	int ret;
+
+	spin_lock_init(&priv->buf_lock);
+	INIT_LIST_HEAD(&priv->buf_list);
+
+	q->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+	q->io_modes = VB2_MMAP | VB2_DMABUF;
+	q->drv_priv = priv;
+	q->buf_struct_size = sizeof(struct mt6785_cam_buf);
+	q->ops = &mt6785_vb2_ops;
+	q->mem_ops = &vb2_dma_contig_memops;
+	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
+	q->min_queued_buffers = 2;
+	q->lock = &priv->v4l2_lock;
+	q->dev = priv->dev;
+
+	ret = vb2_queue_init(q);
+	if (ret) {
+		dev_err(priv->dev, "failed to init vb2_queue: %d\n", ret);
+		return ret;
+	}
+
+	priv->vb2_initialized = true;
+	return 0;
+}
+
+static void mt6785_cam_vb2_release(struct mt6785_seninf_camsv *priv)
+{
+	if (!priv->vb2_initialized)
+		return;
+
+	vb2_queue_release(&priv->vb2_q);
+	priv->vb2_initialized = false;
+}
+#else
+static int mt6785_cam_vb2_init(struct mt6785_seninf_camsv *priv)
+{
+	dev_info(priv->dev,
+		 "CONFIG_VIDEOBUF2_DMA_CONTIG disabled; vb2 DMA capture scaffold inactive\n");
+	return 0;
+}
+
+static void mt6785_cam_vb2_release(struct mt6785_seninf_camsv *priv)
+{
+}
+#endif
+
+/* --- V4L2 skeleton + Phase 1c hooks (guarded by register_v4l2=1) --- */
 
 static void mt6785_fill_pix_fmt(struct v4l2_pix_format *pix, u32 width,
 				u32 height, u32 pixelformat)
@@ -353,7 +673,7 @@ static int mt6785_vidioc_querycap(struct file *file, void *fh,
 	struct mt6785_seninf_camsv *priv = video_drvdata(file);
 
 	strscpy(cap->driver, MT6785_CAM_DRV_NAME, sizeof(cap->driver));
-	strscpy(cap->card, "MT6785 SENINF/CAMSV1 (Phase 1b)", sizeof(cap->card));
+	strscpy(cap->card, "MT6785 SENINF/CAMSV1 (Phase 1c)", sizeof(cap->card));
 	snprintf(cap->bus_info, sizeof(cap->bus_info), "platform:%s",
 		 dev_name(priv->dev));
 	return 0;
@@ -396,6 +716,11 @@ static int mt6785_vidioc_s_fmt(struct file *file, void *fh,
 {
 	struct mt6785_seninf_camsv *priv = video_drvdata(file);
 
+#if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
+	if (vb2_is_busy(&priv->vb2_q))
+		return -EBUSY;
+#endif
+
 	mt6785_fill_pix_fmt(&f->fmt.pix, f->fmt.pix.width, f->fmt.pix.height,
 			    f->fmt.pix.pixelformat);
 	priv->pix_fmt = f->fmt.pix;
@@ -405,7 +730,14 @@ static int mt6785_vidioc_s_fmt(struct file *file, void *fh,
 static const struct v4l2_file_operations mt6785_cam_v4l2_fops = {
 	.owner = THIS_MODULE,
 	.open = v4l2_fh_open,
+#if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
+	.release = vb2_fop_release,
+	.poll = vb2_fop_poll,
+	.mmap = vb2_fop_mmap,
+	.read = vb2_fop_read,
+#else
 	.release = v4l2_fh_release,
+#endif
 	.unlocked_ioctl = video_ioctl2,
 };
 
@@ -415,6 +747,15 @@ static const struct v4l2_ioctl_ops mt6785_cam_v4l2_ioctl_ops = {
 	.vidioc_g_fmt_vid_cap = mt6785_vidioc_g_fmt,
 	.vidioc_try_fmt_vid_cap = mt6785_vidioc_try_fmt,
 	.vidioc_s_fmt_vid_cap = mt6785_vidioc_s_fmt,
+#if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
+	.vidioc_reqbufs = vb2_ioctl_reqbufs,
+	.vidioc_querybuf = vb2_ioctl_querybuf,
+	.vidioc_qbuf = vb2_ioctl_qbuf,
+	.vidioc_dqbuf = vb2_ioctl_dqbuf,
+	.vidioc_expbuf = vb2_ioctl_expbuf,
+	.vidioc_streamon = vb2_ioctl_streamon,
+	.vidioc_streamoff = vb2_ioctl_streamoff,
+#endif
 };
 
 static int mt6785_cam_v4l2_register(struct mt6785_seninf_camsv *priv)
@@ -433,28 +774,51 @@ static int mt6785_cam_v4l2_register(struct mt6785_seninf_camsv *priv)
 	}
 	priv->v4l2_registered = true;
 
+	ret = mt6785_cam_vb2_init(priv);
+	if (ret)
+		goto err_v4l2_unreg;
+
+	ret = mt6785_cam_async_register(priv);
+	if (ret)
+		goto err_vb2_release;
+
 	strscpy(vdev->name, MT6785_CAM_DRV_NAME, sizeof(vdev->name));
 	vdev->v4l2_dev = &priv->v4l2_dev;
 	vdev->fops = &mt6785_cam_v4l2_fops;
 	vdev->ioctl_ops = &mt6785_cam_v4l2_ioctl_ops;
 	vdev->release = video_device_release_empty;
 	vdev->lock = &priv->v4l2_lock;
+#if IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG)
+	vdev->queue = &priv->vb2_q;
+	vdev->device_caps = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;
+#else
 	vdev->device_caps = V4L2_CAP_VIDEO_CAPTURE;
+#endif
 	video_set_drvdata(vdev, priv);
 
 	ret = video_register_device(vdev, VFL_TYPE_VIDEO, -1);
 	if (ret) {
 		dev_err(priv->dev, "failed to register video_device: %d\n", ret);
-		v4l2_device_unregister(&priv->v4l2_dev);
-		priv->v4l2_registered = false;
-		return ret;
+		goto err_async_unreg;
 	}
 	priv->vdev_registered = true;
 
-	dev_info(priv->dev, "registered V4L2 skeleton node /dev/%s (Phase 1b, no streaming yet)\n",
-		 video_device_node_name(vdev));
+	dev_info(priv->dev,
+		 "registered V4L2 node /dev/%s (Phase 1c, vb2_dma_contig=%d, v4l2_async=%d)\n",
+		 video_device_node_name(vdev),
+		 IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG),
+		 IS_ENABLED(CONFIG_V4L2_ASYNC));
 
 	return 0;
+
+err_async_unreg:
+	mt6785_cam_async_unregister(priv);
+err_vb2_release:
+	mt6785_cam_vb2_release(priv);
+err_v4l2_unreg:
+	v4l2_device_unregister(&priv->v4l2_dev);
+	priv->v4l2_registered = false;
+	return ret;
 }
 
 static void mt6785_cam_v4l2_unregister(struct mt6785_seninf_camsv *priv)
@@ -463,6 +827,9 @@ static void mt6785_cam_v4l2_unregister(struct mt6785_seninf_camsv *priv)
 		video_unregister_device(&priv->vdev);
 		priv->vdev_registered = false;
 	}
+
+	mt6785_cam_async_unregister(priv);
+	mt6785_cam_vb2_release(priv);
 
 	if (priv->v4l2_registered) {
 		v4l2_device_unregister(&priv->v4l2_dev);
@@ -552,7 +919,7 @@ static int mt6785_seninf_camsv_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, priv);
 
-	dev_info(dev, "probe role=%s enable_hw=%d register_v4l2=%d (Phase 1b)\n",
+	dev_info(dev, "probe role=%s enable_hw=%d register_v4l2=%d (Phase 1c)\n",
 		 priv->role == MT6785_CAM_ROLE_CAMSV ? "camsv" : "seninf",
 		 enable_hw, register_v4l2);
 
@@ -595,13 +962,12 @@ static int mt6785_seninf_camsv_probe(struct platform_device *pdev)
 	}
 
 	/*
-	 * TODO (Phase 1c):
-	 *   - Register media_device + v4l2_async_notifier to bind ov8856
-	 *     ("ovti,ov8856", i2c7 @ 0x10, chip ID 0x00885a @ 0x300a).
-	 *   - Enable CONFIG_VIDEOBUF2_DMA_CONTIG and wire vb2_dma_contig +
-	 *     IOMMU larb6 (M4U_PORT_CAM_IMGO) for streaming capture.
-	 *   - Program CAMSV_TG_SEN_MODE, CAMSV_TG_SEN_GRAB_PXL/LIN,
-	 *     CAMSV_IMGO_BASE_ADDR/STRIDE/XSIZE/YSIZE and handle IRQ GIC_SPI 279.
+	 * TODO (Phase 1d / real hardware streaming):
+	 *   - Enable CONFIG_VIDEOBUF2_DMA_CONTIG + CONFIG_VIDEO_OV8856 in
+	 *     kernel 6.16.4 config and apply validated DT nodes.
+	 *   - Wire IOMMU larb6 (M4U_PORT_CAM_IMGO), program CAMSV_TG_SEN_MODE,
+	 *     CAMSV_TG_SEN_GRAB_PXL/LIN, CAMSV_IMGO_BASE_ADDR/STRIDE/XSIZE/YSIZE
+	 *     and handle IRQ GIC_SPI 279 to complete queued vb2 buffers.
 	 */
 
 	return 0;
@@ -616,7 +982,7 @@ static void mt6785_seninf_camsv_remove(struct platform_device *pdev)
 		mt6785_cam_power_off(priv);
 	}
 
-	dev_info(&pdev->dev, "removed MT6785 camera Phase 1b driver\n");
+	dev_info(&pdev->dev, "removed MT6785 camera Phase 1c driver\n");
 }
 
 static const struct of_device_id mt6785_seninf_camsv_of_match[] = {
@@ -646,4 +1012,4 @@ module_platform_driver(mt6785_seninf_camsv_driver);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("begonia-pmos-wifi");
-MODULE_DESCRIPTION("MT6785 Camera Phase 1b driver (SENINF + MIPI RX + CAMSV1 + V4L2 skeleton)");
+MODULE_DESCRIPTION("MT6785 Camera Phase 1c driver (SENINF + MIPI RX + CAMSV1 + v4l2-async + vb2 scaffold)");
