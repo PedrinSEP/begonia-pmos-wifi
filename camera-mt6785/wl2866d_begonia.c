@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Safe-probe Phase 1f camera LDO sub-PMIC regulator driver (WL2866D / ET5907
+ * Safe-probe Phase 1h camera LDO sub-PMIC regulator driver (WL2866D / ET5907
  * family) for Xiaomi Redmi Note 8 Pro (xiaomi-begonia, MT6785, kernel 6.16.4).
  *
- * Bus & hardware verification notes (i2c5 / i2c@11016000):
- *   - Stock DTBO (fragment@24) declares `subpmic_ldo@64` on `i2c5`
- *     (`compatible = "mediatek,subpmic_ldo"`, `reg = <0x64>`).
- *   - Standard Willsemi WL2866D / Etek ET5907 silicon commonly responds at
- *     7-bit I2C address `0x28` (while some board/sub-PMIC revisions use `0x64`).
- *   - IMPORTANT: Before setting `enable_hw=1` and turning on camera LDO rails,
- *     confirm the live I2C address (`0x28` vs `0x64`) and `CHIP_ID` (`reg 0x00`)
- *     on `i2c5` via `i2cdetect -y 5` and `dmesg | grep wl2866d`.
+ * Bus & hardware audit notes (Phase 1h — i2c5 / i2c@11016000):
+ *   - CRITICAL: Stock DTBO `subpmic_ldo@64` on `i2c5` (alongside `subpmic@34`
+ *     and `subpmic_pmic@1a`) is the MediaTek **MT6360 LDO** sub-device
+ *     (`MT6360_PMU_SLAVEID=0x34`, `MT6360_PMIC_SLAVEID=0x1a`,
+ *     `MT6360_LDO_SLAVEID=0x64` — handled by `mt6360-core`/`mt6360-regulator`),
+ *     NOT a Willsemi WL2866D! NEVER write WL2866D registers to `0x64`.
+ *   - Standard Willsemi WL2866D / Etek ET5907 silicon uses 7-bit I2C address
+ *     `0x28` (8-bit `0x50` write / `0x51` read):
+ *       * WL2866D reg `0x00` (`CHIP_REV`): default `0x00`
+ *       * ET5907  reg `0x00` (`CHIPID`)  : default `0x01`
+ *   - On xiaomi-begonia stock DT (`cust_mt6785_camera.dtsi`), `ov8856` (`cam2`)
+ *     uses `mt_pmic_vcamio_ldo_reg` + GPIO 123 (`cam2_ldo_vcama`/`vcamd`).
+ *   - Confirm live `i2cdetect -y -r 5` before binding this driver at `0x28`.
  *
  * Standard WL2866D / ET5907 register map:
- *   - 0x00 : CHIP_ID     (silicon/product ID; confirm live value on hardware)
+ *   - 0x00 : CHIP_ID     (0x00 = WL2866D CHIP_REV, 0x01 = ET5907 CHIPID)
  *   - 0x02 : I_LIMIT     (current limit / discharge control)
  *   - 0x03 : DVDD1_VOUT  (0.600 V + N * 6.0 mV,  0.60V..1.80V; cam 1.05V..1.35V)
  *   - 0x04 : DVDD2_VOUT  (0.600 V + N * 6.0 mV,  0.60V..1.80V; cam 1.05V..1.35V)
@@ -25,9 +30,8 @@
  *   - enable_hw=0 : Read-only probe (reads CHIP_ID / I_LIMIT / VOUT / LDO_EN
  *                   and logs state to dmesg). Performs ZERO I2C writes and does
  *                   NOT register/enable LDO rails unexpectedly.
- *   - enable_hw=1 : Registers `dvdd1`, `dvdd2`, `avdd1`, `avdd2` regulators so
- *                   camera sensor consumers (e.g. ov8856 @ i2c7 0x10) can
- *                   request AVDD/DVDD supplies on demand.
+ *   - enable_hw=1 : Registers `dvdd1`, `dvdd2`, `avdd1`, `avdd2` regulators
+ *                   (refuses to bind/write at 0x64 to protect MT6360 LDO).
  */
 
 #include <linux/bits.h>
@@ -48,9 +52,11 @@
 #define WL2866D_REG_LDO_EN		0x0e
 #define WL2866D_MAX_REG			0x0f
 
-/* Typical I2C addresses seen on begonia DTBO (0x64) vs WL2866D datasheet (0x28) */
-#define WL2866D_ADDR_DATASHEET		0x28
-#define WL2866D_ADDR_DTBO_SUBPMIC	0x64
+/* Verified I2C addresses & CHIP_ID values (reg 0x00) */
+#define WL2866D_ADDR_DATASHEET		0x28	/* 7-bit WL2866D/ET5907 (8-bit 0x50/0x51) */
+#define WL2866D_ADDR_MT6360_LDO		0x64	/* MT6360_LDO_SLAVEID on begonia i2c5 (NOT WL2866D) */
+#define WL2866D_CHIP_ID_WL2866D		0x00	/* WL2866D CHIP_REV default */
+#define WL2866D_CHIP_ID_ET5907		0x01	/* ET5907 CHIPID default */
 
 /* DVDD1 / DVDD2: 0.600 V .. 1.800 V in 6 mV steps (covers 1.05 V .. 1.35 V) */
 #define WL2866D_DVDD_MIN_UV		600000
@@ -145,9 +151,8 @@ static int wl2866d_i2c_probe(struct i2c_client *i2c)
 	ret = regmap_read(regmap, WL2866D_REG_CHIP_ID, &chip_id);
 	if (ret)
 		return dev_err_probe(dev, ret,
-				     "failed to read CHIP_ID (0x00) at i2c addr 0x%02x (verify i2c5 0x%02x vs 0x%02x)\n",
-				     i2c->addr, WL2866D_ADDR_DATASHEET,
-				     WL2866D_ADDR_DTBO_SUBPMIC);
+				     "failed to read CHIP_ID (0x00) at i2c addr 0x%02x (WL2866D/ET5907 expects 0x%02x)\n",
+				     i2c->addr, WL2866D_ADDR_DATASHEET);
 
 	/* Best-effort read-only snapshot of current sub-PMIC state */
 	(void)regmap_read(regmap, WL2866D_REG_I_LIMIT, &i_limit);
@@ -162,17 +167,29 @@ static int wl2866d_i2c_probe(struct i2c_client *i2c)
 		 i2c->addr, chip_id, i_limit, ldo_en,
 		 dvdd1, dvdd2, avdd1, avdd2);
 
-	if (i2c->addr != WL2866D_ADDR_DATASHEET &&
-	    i2c->addr != WL2866D_ADDR_DTBO_SUBPMIC)
+	if (i2c->addr == WL2866D_ADDR_MT6360_LDO) {
 		dev_warn(dev,
-			 "unexpected i2c addr 0x%02x (expected 0x%02x WL2866D or 0x%02x DTBO subpmic_ldo)\n",
-			 i2c->addr, WL2866D_ADDR_DATASHEET,
-			 WL2866D_ADDR_DTBO_SUBPMIC);
+			 "addr 0x%02x on xiaomi-begonia i2c5 is MT6360 LDO (mt6360-regulator), NOT WL2866D (0x%02x)\n",
+			 i2c->addr, WL2866D_ADDR_DATASHEET);
+		if (enable_hw)
+			return -ENODEV;
+	} else if (i2c->addr != WL2866D_ADDR_DATASHEET) {
+		dev_warn(dev,
+			 "unexpected i2c addr 0x%02x (expected 0x%02x for WL2866D/ET5907)\n",
+			 i2c->addr, WL2866D_ADDR_DATASHEET);
+	}
+
+	if (chip_id != WL2866D_CHIP_ID_WL2866D &&
+	    chip_id != WL2866D_CHIP_ID_ET5907)
+		dev_warn(dev,
+			 "unexpected chip_id=0x%02x (expected 0x%02x WL2866D or 0x%02x ET5907)\n",
+			 chip_id, WL2866D_CHIP_ID_WL2866D,
+			 WL2866D_CHIP_ID_ET5907);
 
 	if (!enable_hw) {
 		dev_info(dev,
-			 "safe-probe mode (enable_hw=0): read-only probe complete; LDO rails NOT registered/enabled. Confirm i2c5 addr (0x28 vs 0x64) and chip_id=0x%02x live before loading with enable_hw=1\n",
-			 chip_id);
+			 "safe-probe mode (enable_hw=0): read-only probe complete; LDO rails NOT registered/enabled (addr=0x%02x chip_id=0x%02x)\n",
+			 i2c->addr, chip_id);
 		return 0;
 	}
 
