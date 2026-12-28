@@ -5,6 +5,14 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 
 ## [2026-12-28] — Áudio Speaker, IR Blaster, MT6359 P2/RCV, Mobile UX & Docs Bilíngues
 
+### Verificado ao vivo / Verified live (10ª rodada — Cold reboot, Earpiece, IR TV real, KDE Connect & UX!)
+- **Reboot frio (43 s):** `0` unidades falhando (sistema e usuário); todos os drivers, `begonia-jackd`, `begonia-vold`, `begonia-clipboard-bar`, `begonia-perf-tune`, `/dev/lirc0`, `kmix` desvinculado, `QML_XHR_ALLOW_FILE_READ=1`, `wlan0` e preset `xiaomi,begonia.conf` sobem sozinhos.
+- **Earpiece (`mt6359_begonia` `mode=rcv`):** **100% confirmado ao vivo** em hardware real — todas as 3 saídas de áudio (speaker, P2 e earpiece) limpas!
+- **IR Blaster (`/dev/lirc0`):** **100% confirmado em TV real (AOC Roku)** enviando `NECext` `Vol-` (`EA C7 10 EF`) → `Vol+` (`EA C7 0F F0`) a 38 kHz / 33% duty.
+- **KDE Connect ↔ Galaxy S23 Ultra:** pareado (`2aaf98eb58344710beb2ac3ade336503`) e **ping verificado**.
+- **UX confirmada:** fileira numérica **`1–0`** no teclado, **Chromium `0.81`** sem banner de sandbox e retorno **`mornye://`**.
+- **Microfone (`audio-mt6785-mic` + `mt6359_begonia` `mic_en`, WIP):** ativado **`MTKAIF_PROTOCOL_2_CLK_P2`** (`0x0210`/`0x3900` no MT6359 e `0x80010000`/`0x39` no AP) + `MT6359_AUDIO_DIG_CFG` (`mtkaif_phase`, pois `0x30` estava fora de `0..42`). Ambos os canais **`L (AIN0)`** e **`R (AIN2)`** agora entregam amostras reais (`47.997 / 48.000` não-zeradas); falta calibração fina de fase + offset DC (`enable_hw=0` / `mic_en=0` por padrão seguro).
+
 ### Verificado ao vivo / Verified live (9ª rodada — Áudio 0–100% limpo, P2 automático, curva Android, ícone fone & notch/bordas curvas!)
 - **`audio-mt6785/mt6785_afe_begonia.c`:**
   - Causa raiz da distorção acima do 3º–4º clique em **ambos** (falante e fone P2): o `mt6785-afe-pcm.c` de fábrica **não** seta `memif_32bit_supported`, e o PipeWire negociava `S32_LE` (MSB) enquanto o AFE operava em `8_24` (LSB, +48 dB de overflow digital).

@@ -71,10 +71,26 @@
 #define AFE_CONN22			0x0474
 #define   I_ADDA_UL_CH1			3
 #define   I_ADDA_UL_CH2			4
+#define AFE_VUL12_RCH_MON		0x0b80
+#define AFE_VUL12_LCH_MON		0x0b84
+#define AFE_ADDA_MTKAIF_CFG0		0x0e00
+#define AFE_AUD_PAD_TOP			0x0e40
+#define AFE_ADDA_MTKAIF_MON0		0x0e34
+#define AFE_ADDA_MTKAIF_MON1		0x0e38
+#define AFE_CONN_24BIT			0x0048
+#define AFE_CONN_24BIT_1		0x0994
 
 static bool enable_hw;
 module_param(enable_hw, bool, 0444);
 MODULE_PARM_DESC(enable_hw, "Enable VUL12 AFE MMIO/DMA capture (default: 0 safe probe)");
+
+static unsigned int mtkaif_cfg0 = 0x80010000; /* PROTOCOL_2_CLK_P2 + CLKINV_ADC */
+module_param(mtkaif_cfg0, uint, 0644);
+MODULE_PARM_DESC(mtkaif_cfg0, "AFE_ADDA_MTKAIF_CFG0 value (default: 0x80010000)");
+
+static bool ul_hpf = true; /* Enable ULCF_CFG_EN_CTL (BIT 31) DC-removal filter */
+module_param(ul_hpf, bool, 0644);
+MODULE_PARM_DESC(ul_hpf, "Enable AFE_ADDA_UL_SRC_CON0 HPF/CF filter (default: 1)");
 
 struct mt6785_mic_card {
 	struct device *dev;
@@ -245,11 +261,17 @@ static int mic_prepare(struct snd_pcm_substream *sub)
 	       (wlen ? (1 << VUL12_HD_MODE_SFT) : 0),
 	       mic->base + AFE_VUL12_CON0);
 
+	writel(0xffffffff, mic->base + AFE_CONN_24BIT);
+	writel(0xffffffff, mic->base + AFE_CONN_24BIT_1);
 	afe_update_bits(mic, AFE_CONN21, BIT(I_ADDA_UL_CH1), BIT(I_ADDA_UL_CH1));
 	afe_update_bits(mic, AFE_CONN22, BIT(I_ADDA_UL_CH2), BIT(I_ADDA_UL_CH2));
 	afe_update_bits(mic, AFE_ADDA_UL_SRC_CON0,
-			0x7 << UL_VOICE_MODE_CH1_CH2_SFT,
-			ul_fs << UL_VOICE_MODE_CH1_CH2_SFT);
+			BIT(31) | (0x7 << UL_VOICE_MODE_CH1_CH2_SFT),
+			(ul_hpf ? BIT(31) : 0) | (ul_fs << UL_VOICE_MODE_CH1_CH2_SFT));
+	/* MTKAIF_PROTOCOL_2_CLK_P2 RX FIFO enable (exact Begonia mt6785-mt6359.c!) */
+	writel(mtkaif_cfg0, mic->base + AFE_ADDA_MTKAIF_CFG0);
+	writel(0x38, mic->base + AFE_AUD_PAD_TOP);
+	writel(0x39, mic->base + AFE_AUD_PAD_TOP);
 
 	writel(rt->period_size, mic->base + AFE_IRQ_MCU_CNT1);
 	afe_update_bits(mic, AFE_IRQ_MCU_CON1, 0xf << IRQ1_MCU_MODE_SFT,
@@ -278,6 +300,8 @@ static int mic_trigger(struct snd_pcm_substream *sub, int cmd)
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
 	case SNDRV_PCM_TRIGGER_RESUME:
+		writel(0x38, mic->base + AFE_AUD_PAD_TOP);
+		writel(0x39, mic->base + AFE_AUD_PAD_TOP);
 		afe_update_bits(mic, AFE_DAC_CON0,
 				BIT(AFE_ON_SFT) | BIT(VUL12_ON_SFT),
 				BIT(AFE_ON_SFT) | BIT(VUL12_ON_SFT));
@@ -294,11 +318,25 @@ static int mic_trigger(struct snd_pcm_substream *sub, int cmd)
 	case SNDRV_PCM_TRIGGER_STOP:
 	case SNDRV_PCM_TRIGGER_SUSPEND:
 		mic->running = false;
+		dev_info(mic->dev,
+			 "capture stop: cur=%#x base=%#x dac=%#x ulsrc=%#x pad=%#x mon=%#x/%#x lch=%#x rch=%#x c21=%#x c22=%#x\n",
+			 readl(mic->base + AFE_VUL12_CUR),
+			 readl(mic->base + AFE_VUL12_BASE),
+			 readl(mic->base + AFE_DAC_CON0),
+			 readl(mic->base + AFE_ADDA_UL_SRC_CON0),
+			 readl(mic->base + AFE_AUD_PAD_TOP),
+			 readl(mic->base + AFE_ADDA_MTKAIF_MON0),
+			 readl(mic->base + AFE_ADDA_MTKAIF_MON1),
+			 readl(mic->base + AFE_VUL12_LCH_MON),
+			 readl(mic->base + AFE_VUL12_RCH_MON),
+			 readl(mic->base + AFE_CONN21),
+			 readl(mic->base + AFE_CONN22));
 		afe_update_bits(mic, AFE_IRQ_MCU_CON0, BIT(IRQ1_MCU_ON_SFT), 0);
 		writel(BIT(IRQ1_MCU_CLR_SFT), mic->base + AFE_IRQ_MCU_CLR);
 		afe_update_bits(mic, AFE_ADDA_UL_SRC_CON0,
 				BIT(UL_SRC_ON_TMP_CTL_SFT), 0);
 		afe_update_bits(mic, AFE_DAC_CON0, BIT(VUL12_ON_SFT), 0);
+		afe_update_bits(mic, AFE_AUD_PAD_TOP, BIT(0), 0);
 		break;
 	default:
 		ret = -EINVAL;

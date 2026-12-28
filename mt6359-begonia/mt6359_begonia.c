@@ -31,21 +31,33 @@
 #define MT6359_GPIO_MODE2_CLR		0x00dc
 #define MT6359_GPIO_MODE3_SET		0x00e0
 #define MT6359_GPIO_MODE3_CLR		0x00e2
+#define MT6359_GPIO_MODE4_SET		0x00e6
+#define MT6359_GPIO_MODE4_CLR		0x00e8
 #define MT6359_GPIO_DIR0		0x00c0
+#define MT6359_GPIO_DIR1		0x008e
 #define MT6359_DCXO_CW12		0x07a8
 #define MT6359_AUD_TOP_CKPDN_CON0	0x230c
 #define MT6359_AUD_TOP_RST_CON0		0x2320
 #define MT6359_AFE_UL_DL_CON0		0x2388
 #define MT6359_AFE_DL_SRC2_CON0_L	0x238a
+#define MT6359_AFE_UL_SRC_CON0_H	0x238c
+#define MT6359_AFE_UL_SRC_CON0_L	0x238e
 #define MT6359_AUDIO_TOP_CON0		0x2396
 #define MT6359_AFUNC_AUD_CON0		0x239a
 #define MT6359_AFUNC_AUD_CON2		0x239e
 #define MT6359_AFE_ADDA_MTKAIF_CFG0	0x23ca
+#define MT6359_AUDIO_DIG_CFG		0x23cc
 #define MT6359_AFE_SGEN_CFG0		0x23d8
 #define MT6359_AFE_SGEN_CFG1		0x23da
 #define MT6359_AFE_AUD_PAD_TOP		0x23e8
+#define MT6359_AFE_MTKAIF_MUX_CFG	0x23fa
 #define MT6359_AFE_NCP_CFG0		0x24de
 #define MT6359_AFE_NCP_CFG2		0x24e2
+#define MT6359_AUDENC_ANA_CON0		0x2508
+#define MT6359_AUDENC_ANA_CON1		0x250a
+#define MT6359_AUDENC_ANA_CON5		0x2512
+#define MT6359_AUDENC_ANA_CON14		0x2524
+#define MT6359_AUDENC_ANA_CON15		0x2526
 #define MT6359_AUDENC_ANA_CON16		0x2528
 #define MT6359_AUDENC_ANA_CON18		0x252c
 #define MT6359_AUDENC_ANA_CON19		0x252e
@@ -159,6 +171,7 @@ struct mt6359_begonia {
 	struct regulator *vaud18;
 	bool vaud18_on;
 	bool accdet_on;
+	bool mic_on;
 	enum mt6359_mode mode;
 	int hp_gain;
 	int rcv_gain;
@@ -850,6 +863,116 @@ static const struct kernel_param_ops jack_plugged_ops = {
 module_param_cb(jack_plugged, &jack_plugged_ops, NULL, 0444);
 MODULE_PARM_DESC(jack_plugged, "3.5mm jack state: 1=plugged, 0=unplugged, -1=accdet off");
 
+static int mtkaif_phase = 7;
+module_param(mtkaif_phase, int, 0644);
+MODULE_PARM_DESC(mtkaif_phase, "MT6359 AUDIO_DIG_CFG phase for both MISO0/MISO1 (0..42)");
+
+static unsigned int mic_bias_cfg = 0x0021; /* 0x0021=DCC 1.9V, 0x7721=DCC_ECM_DIFF 1.9V */
+module_param(mic_bias_cfg, uint, 0644);
+MODULE_PARM_DESC(mic_bias_cfg, "MT6359 AUDENC_ANA_CON15 value for MICBIAS0");
+
+static void mic_analog_power(bool on)
+{
+	struct regmap *rm = g_ctx.regmap;
+
+	if (!rm)
+		return;
+
+	if (!on) {
+		regmap_write(rm, MT6359_AUDENC_ANA_CON0, 0x0000);
+		regmap_write(rm, MT6359_AUDENC_ANA_CON1, 0x0000);
+		regmap_write(rm, MT6359_AUDENC_ANA_CON15, 0x0000);
+		regmap_update_bits(rm, MT6359_AUDENC_ANA_CON5, 0x007f, 0x0000);
+		regmap_update_bits(rm, MT6359_AFE_UL_SRC_CON0_L, BIT(0), 0);
+		regmap_update_bits(rm, MT6359_AFE_AUD_PAD_TOP, 0xff00, 0x3000);
+		regmap_update_bits(rm, MT6359_AUDIO_TOP_CON0, BIT(5), BIT(5));
+		regmap_write(rm, MT6359_GPIO_MODE3_CLR, 0x0e00);
+		regmap_write(rm, MT6359_GPIO_MODE4_CLR, 0x003f);
+		regmap_update_bits(rm, MT6359_GPIO_DIR0, 0x7 << 13, 0);
+		regmap_update_bits(rm, MT6359_GPIO_DIR1, 0x3 << 0, 0);
+		g_ctx.mic_on = false;
+		pr_info("mt6359_begonia: analog UL mic disabled\n");
+		return;
+	}
+
+	/* 1. Capture MTKAIF MISO GPIOs */
+	regmap_write(rm, MT6359_GPIO_MODE3_CLR, 0x0e00);
+	regmap_write(rm, MT6359_GPIO_MODE3_SET, 0x0200);
+	regmap_write(rm, MT6359_GPIO_MODE4_CLR, 0x003f);
+	regmap_write(rm, MT6359_GPIO_MODE4_SET, 0x0009);
+
+	/* 2. Common clocks & global bias */
+	regmap_update_bits(rm, MT6359_DCXO_CW12, BIT(RG_XO_AUDIO_EN_M_SFT),
+			   BIT(RG_XO_AUDIO_EN_M_SFT));
+	regmap_update_bits(rm, MT6359_AUDDEC_ANA_CON13,
+			   BIT(RG_AUDGLB_PWRDN_VA32_SFT), 0);
+	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON23,
+			   BIT(RG_CLKSQ_EN_SFT), BIT(RG_CLKSQ_EN_SFT));
+	regmap_update_bits(rm, MT6359_AUD_TOP_CKPDN_CON0, 0x0066, 0x0000);
+	usleep_range(250, 300);
+
+	/* 3. Un-gate AFE + ADC digital blocks */
+	regmap_update_bits(rm, MT6359_AUDIO_TOP_CON0,
+			   BIT(7) | BIT(5) | BIT(2) | BIT(0), 0);
+	usleep_range(250, 300);
+
+	/* 4. MTKAIF TX format & FIFO enable (MT6359_MTKAIF_PROTOCOL_2_CLK_P2 — exact Begonia factory!) */
+	regmap_write(rm, MT6359_AFE_MTKAIF_MUX_CFG, (1 << 2) | 0); /* CH1=UL1_CH1, CH2=UL1_CH2 */
+	regmap_update_bits(rm, MT6359_AUDIO_DIG_CFG, 0x7f7f,
+			   ((mtkaif_phase & 0x7f) << 8) | (mtkaif_phase & 0x7f));
+	regmap_update_bits(rm, MT6359_AFE_ADDA_MTKAIF_CFG0, 0xffff, 0x0210);
+	regmap_update_bits(rm, MT6359_AFE_AUD_PAD_TOP, 0xff00, 0x3800);
+	regmap_update_bits(rm, MT6359_AFE_AUD_PAD_TOP, 0xff00, 0x3900);
+	regmap_update_bits(rm, MT6359_AFE_UL_DL_CON0, BIT(AFE_ON_SFT), BIT(AFE_ON_SFT));
+	regmap_write(rm, MT6359_AFE_UL_SRC_CON0_H, 0x0000); /* AMIC */
+	regmap_update_bits(rm, MT6359_AFE_UL_SRC_CON0_L, BIT(0), BIT(0));
+
+	/* 5. ADC CLKGEN (6.5 MHz) */
+	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON5, 0x007f,
+			   BIT(0) | (1 << 5));
+
+	/* 6. MICBIAS0 = 1.9V normal power */
+	regmap_write(rm, MT6359_AUDENC_ANA_CON14, 0x0004);
+	regmap_write(rm, MT6359_AUDENC_ANA_CON15, mic_bias_cfg);
+
+	/* 7. PGA_L (AIN0 bottom mic) & PGA_R (AIN2 top mic) + ADC_L/R, +18 dB gain */
+	regmap_write(rm, MT6359_AUDENC_ANA_CON0,
+		     BIT(0) | BIT(2) | (1 << 6) | (3 << 8) | BIT(12) | (2 << 13));
+	regmap_write(rm, MT6359_AUDENC_ANA_CON1,
+		     BIT(0) | BIT(2) | (1 << 6) | (3 << 8) | BIT(12) | (2 << 13));
+	usleep_range(150, 200);
+	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON0, BIT(2) | BIT(1), BIT(1));
+	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON1, BIT(2) | BIT(1), BIT(1));
+
+	g_ctx.mic_on = true;
+	pr_info("mt6359_begonia: analog UL mic enabled (AIN0+AIN2, MICBIAS0=1.9V, +18dB)\n");
+}
+
+static int param_set_mic_en(const char *val, const struct kernel_param *kp)
+{
+	bool en;
+	int ret = kstrtobool(val, &en);
+
+	if (ret)
+		return ret;
+	mutex_lock(&g_ctx.lock);
+	mic_analog_power(en);
+	mutex_unlock(&g_ctx.lock);
+	return 0;
+}
+
+static int param_get_mic_en(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%d\n", g_ctx.mic_on ? 1 : 0);
+}
+
+static const struct kernel_param_ops mic_en_ops = {
+	.set = param_set_mic_en,
+	.get = param_get_mic_en,
+};
+module_param_cb(mic_en, &mic_en_ops, NULL, 0644);
+MODULE_PARM_DESC(mic_en, "Enable MT6359 analog dual microphones (AIN0+AIN2 -> UL1)");
+
 static int __init mt6359_begonia_init(void)
 {
 	struct device *dev;
@@ -895,6 +1018,7 @@ static int __init mt6359_begonia_init(void)
 static void __exit mt6359_begonia_exit(void)
 {
 	mutex_lock(&g_ctx.lock);
+	mic_analog_power(false);
 	accdet_eint0_init(false);
 	mutex_unlock(&g_ctx.lock);
 	apply_mode(MODE_OFF);
