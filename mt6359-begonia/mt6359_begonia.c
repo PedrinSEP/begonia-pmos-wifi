@@ -46,7 +46,8 @@
 #define MT6359_AFUNC_AUD_CON0		0x239a
 #define MT6359_AFUNC_AUD_CON2		0x239e
 #define MT6359_AFE_ADDA_MTKAIF_CFG0	0x23ca
-#define MT6359_AUDIO_DIG_CFG		0x23cc
+#define MT6359_AUDIO_DIG_CFG		0x23e4
+#define MT6359_AUDIO_DIG_CFG1		0x23e6
 #define MT6359_AFE_SGEN_CFG0		0x23d8
 #define MT6359_AFE_SGEN_CFG1		0x23da
 #define MT6359_AFE_AUD_PAD_TOP		0x23e8
@@ -59,6 +60,7 @@
 #define MT6359_AUDENC_ANA_CON14		0x2524
 #define MT6359_AUDENC_ANA_CON15		0x2526
 #define MT6359_AUDENC_ANA_CON16		0x2528
+#define MT6359_AUDENC_ANA_CON17		0x252a
 #define MT6359_AUDENC_ANA_CON18		0x252c
 #define MT6359_AUDENC_ANA_CON19		0x252e
 #define MT6359_AUDENC_ANA_CON20		0x2530
@@ -863,13 +865,33 @@ static const struct kernel_param_ops jack_plugged_ops = {
 module_param_cb(jack_plugged, &jack_plugged_ops, NULL, 0444);
 MODULE_PARM_DESC(jack_plugged, "3.5mm jack state: 1=plugged, 0=unplugged, -1=accdet off");
 
-static int mtkaif_phase = 7;
+static int mtkaif_phase = 12;
 module_param(mtkaif_phase, int, 0644);
-MODULE_PARM_DESC(mtkaif_phase, "MT6359 AUDIO_DIG_CFG phase for both MISO0/MISO1 (0..42)");
+MODULE_PARM_DESC(mtkaif_phase, "MT6359 AUDIO_DIG_CFG (0x23e4) phase for MISO0/MISO1 (0..42, verified: 12)");
 
 static unsigned int mic_bias_cfg = 0x0021; /* 0x0021=DCC 1.9V, 0x7721=DCC_ECM_DIFF 1.9V */
 module_param(mic_bias_cfg, uint, 0644);
-MODULE_PARM_DESC(mic_bias_cfg, "MT6359 AUDENC_ANA_CON15 value for MICBIAS0");
+MODULE_PARM_DESC(mic_bias_cfg, "MT6359 AUDENC_ANA_CON15/17 value for MICBIAS0/2");
+
+static unsigned int mic_gain_l; /* 0=+0dB (verified zero-clip, -93 dBFS floor!) */
+module_param(mic_gain_l, uint, 0644);
+MODULE_PARM_DESC(mic_gain_l, "MT6359 PGA_L (AIN0 bottom mic) gain index 0..4 (default: 0 = +0dB)");
+
+static unsigned int mic_gain_r;
+module_param(mic_gain_r, uint, 0644);
+MODULE_PARM_DESC(mic_gain_r, "MT6359 PGA_R (AIN2 top mic) gain index 0..4 (default: 0 = +0dB)");
+
+static unsigned int mic_l_insel = 1; /* AUDENC_ANA_CON0[7:6]: 1=AIN0, 0=none, 2=AIN1, 3=AIN3 */
+module_param(mic_l_insel, uint, 0644);
+MODULE_PARM_DESC(mic_l_insel, "MT6359 PGA_L input mux [7:6] (default: 1 = AIN0)");
+
+static unsigned int mic_r_insel = 1; /* AUDENC_ANA_CON1[7:6] */
+module_param(mic_r_insel, uint, 0644);
+MODULE_PARM_DESC(mic_r_insel, "MT6359 PGA_R input mux [7:6] (default: 1 = AIN2)");
+
+static unsigned int mic_ana_extra = 0x5000; /* bits [15:11] of AUDENC_ANA_CON0/1 */
+module_param(mic_ana_extra, uint, 0644);
+MODULE_PARM_DESC(mic_ana_extra, "MT6359 AUDENC_ANA_CON0/1 upper bits [15:11] (default: 0x5000)");
 
 static void mic_analog_power(bool on)
 {
@@ -882,6 +904,7 @@ static void mic_analog_power(bool on)
 		regmap_write(rm, MT6359_AUDENC_ANA_CON0, 0x0000);
 		regmap_write(rm, MT6359_AUDENC_ANA_CON1, 0x0000);
 		regmap_write(rm, MT6359_AUDENC_ANA_CON15, 0x0000);
+		regmap_write(rm, MT6359_AUDENC_ANA_CON17, 0x0000);
 		regmap_update_bits(rm, MT6359_AUDENC_ANA_CON5, 0x007f, 0x0000);
 		regmap_update_bits(rm, MT6359_AFE_UL_SRC_CON0_L, BIT(0), 0);
 		regmap_update_bits(rm, MT6359_AFE_AUD_PAD_TOP, 0xff00, 0x3000);
@@ -931,21 +954,27 @@ static void mic_analog_power(bool on)
 	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON5, 0x007f,
 			   BIT(0) | (1 << 5));
 
-	/* 6. MICBIAS0 = 1.9V normal power */
+	/* 6. MICBIAS0 = 1.9V normal power (plus MICBIAS2 = 1.9V for top mic AIN2) */
 	regmap_write(rm, MT6359_AUDENC_ANA_CON14, 0x0004);
 	regmap_write(rm, MT6359_AUDENC_ANA_CON15, mic_bias_cfg);
+	regmap_write(rm, MT6359_AUDENC_ANA_CON17, mic_bias_cfg);
 
-	/* 7. PGA_L (AIN0 bottom mic) & PGA_R (AIN2 top mic) + ADC_L/R, +18 dB gain */
+	/* 7. PGA_L (AIN0 bottom mic) & PGA_R (AIN2 top mic) + ADC_L/R */
 	regmap_write(rm, MT6359_AUDENC_ANA_CON0,
-		     BIT(0) | BIT(2) | (1 << 6) | (3 << 8) | BIT(12) | (2 << 13));
+		     BIT(0) | BIT(2) | ((mic_l_insel & 0x3) << 6) |
+		     ((mic_gain_l & 0x7) << 8) | (mic_ana_extra & 0xf800));
 	regmap_write(rm, MT6359_AUDENC_ANA_CON1,
-		     BIT(0) | BIT(2) | (1 << 6) | (3 << 8) | BIT(12) | (2 << 13));
+		     BIT(0) | BIT(2) | ((mic_r_insel & 0x3) << 6) |
+		     ((mic_gain_r & 0x7) << 8) | (mic_ana_extra & 0xf800));
 	usleep_range(150, 200);
 	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON0, BIT(2) | BIT(1), BIT(1));
 	regmap_update_bits(rm, MT6359_AUDENC_ANA_CON1, BIT(2) | BIT(1), BIT(1));
 
 	g_ctx.mic_on = true;
-	pr_info("mt6359_begonia: analog UL mic enabled (AIN0+AIN2, MICBIAS0=1.9V, +18dB)\n");
+	pr_info("mt6359_begonia: analog UL mic enabled (L=in%u/+%udB R=in%u/+%udB extra=%#x)\n",
+		mic_l_insel & 0x3, (mic_gain_l & 0x7) * 6,
+		mic_r_insel & 0x3, (mic_gain_r & 0x7) * 6,
+		mic_ana_extra & 0xf800);
 }
 
 static int param_set_mic_en(const char *val, const struct kernel_param *kp)

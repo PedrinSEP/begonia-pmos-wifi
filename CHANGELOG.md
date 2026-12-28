@@ -9,13 +9,18 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 - **Tela de bloqueio (`configs/plasma-mobile/FlickContainer.qml`):**
   - Causa raiz de sumir com 1 toque: no C++ do `kscreenlocker` (`KSldApp::userActivity()`), `if (isGraceTime() || !m_requirePassword) unlock();` destrava em qualquer toque quando `RequirePassword=false`.
   - Mantidos `RequirePassword=true`, `LockGrace=0` e `FlickContainer.qml` com limite estrito de **35%** no swipe (`movingUp = __oldPosition < position; if (movingUp && openFactor >= 0.35)`). `/etc/pam.d/kde` mantido no padrão nativo (sem `pam_permit.so`, que travava no fundo desfocado).
-- **Microfone (`audio-mt6785-mic/mt6785_afe_begonia_mic.c`, WIP):**
-  - Habilitado filtro HPF IIR de **50 Hz** em hardware (`UL_IIR_ON_TMP_CTL` `BIT(10)` + `4 << 7`) zerando o offset DC.
-  - Corrigida ordem de startup em `mic_trigger(START)` (`AFE_ON`/`ADDA_AFE_ON` + `udelay(50)` antes de `AFE_AUD_PAD_TOP` `0x38→0x39`), e confirmado via `mon1`/`lch`/`rch` por que a 1ª abertura vinha zerada (`mon1=0x0` vs `0x18400000`).
-  - Diagnóstico com `ul_hpf=0`: **`L (AIN0)`** satura no trilho (`+32375.0`), por isso o HPF zera após ~168 ms; **`R (AIN2)`** faz rampa linear (`+403 ± 20` / 50 ms) e fica limpo (`mean=0.0, rms=2.1, pk=12`) com `ul_hpf=1`. Próximo passo: ajustar ganho/bias de `L` (`AUDENC_ANA_CON0`) e validar voz/palma ao vivo.
+- **Microfones estéreo duplos `VUL12` (`mt6359_begonia.c` + `mt6785_afe_begonia_mic.c`) — 100% VERIFICADO AO VIVO!**
+  - **Causa raiz #1 (offset errado):** `MT6359_AUDIO_DIG_CFG` estava em `0x23cc` (`AFE_ADDA_MTKAIF_RX_CFG0`, playback!) em vez de **`0x23e4`** (auditados todos os 21 registradores contra `mt6359.h`). Corrigido para `0x23e4` (readback exato **`0x0c0c`** com `mtkaif_phase=12`) + **`MICBIAS2` (`0x252a` = `0x0021`)** para o microfone superior (`AIN2`).
+  - **Causa raiz #2 (ganho/DC):** com `gain=2/3 (+12/+18 dB)`, o bias DC `+6465` estourava o teto `+32407`! Ajustado padrão para **`mic_gain_l=0`, `mic_gain_r=0` (`+0 dB`)** + HPF IIR de **50 Hz** em hardware (`UL_IIR_ON_TMP_CTL`).
+  - **Causa raiz #3 (trava FIFO MTKAIF):** `ADDA_AFE_ON=1` deve estar ativo antes da transição `0x23e8: 0x3800→0x3900` (`mon1=0x30300000..0x40400000`).
+  - **Resultado real (10 s estéreo, `/tmp/voice10.wav`):**
+    - Silêncio (`2,0–2,5 s`): **`L rms=0,7`, `R rms=1,0`** (`-93 dBFS`, `mean=-0,5`).
+    - Microfone superior **`R (AIN2)`** solo (`4,5–5,0 s`): **`pk=12.396`** (`L pk=189`, **36 dB de separação!**).
+    - Microfone inferior **`L (AIN0)`** solo (`5,5–6,0 s`): **`pk=8.111`** (`R pk=51`, **44 dB de separação!**).
+  - **Todos os 4/4 caminhos de áudio do `xiaomi-begonia` estão 100% funcionais:** speaker (`TFA9874`), fones P2 (`HPL`/`HPR` + detecção automática `ACCDET EINT0`), earpiece (`RCV`) e microfones estéreo duplos (`AIN0` + `AIN2`).
 - **Auditoria Fase 2 (somente leitura):**
   - **Térmico:** `lvts_thermal.ko.zst` em `/lib/modules/6.16.4/kernel/drivers/thermal/mediatek/` já suporta **`mediatek,mt6785-lvts`**, porém exige `nvmem-cells` (min 3), e `/sys/bus/nvmem/devices/` ainda está vazio — requer nó DT de `efuse` + `lvts`.
-  - **Bateria (`patches/0021`):** em descarga (`online=0 Discharging`), `current_now` já lê negativo (`-619507` uA); validar com carregador plugado antes de aplicar `0021`.
+  - **Bateria (`patches/0021`):** **JÁ APLICADO/CORRETO no kernel `6.16.4` atual!** Verificado ao vivo em Hardware: `Charging` (`online=1, Fast, V=4.341 V`) lê **`+863037 uA`** (positivo) e `Discharging` (`online=0, V=4.162 V`) lê **`-601807 uA`** (negativo). **NÃO reaplicar `0021`**.
   - **Empacotamento:** `packaging/build-zips.sh --dry-run` validado (`fastboot` + `twrp`).
 - **Pesquisa futura — CheipOS:** registrada em `docs/HANDOFF-COMPLETO.md` e `.en.md` (proposta ~1 GB RAM, UI mobile própria e Waydroid); polimento adicional da UI do Plasma Mobile pausado até avaliarmos o CheipOS sobre o nosso kernel/drivers.
 
