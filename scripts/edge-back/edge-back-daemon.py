@@ -9,6 +9,10 @@ UI_DEV_DESTROY = 0x5502
 EV_SYN, EV_KEY = 0, 1
 KEY_ESC, KEY_BACK, KEY_LEFTALT, KEY_LEFT = 1, 158, 56, 105
 KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_V = 29, 42, 47
+DIGIT_KEYS = {
+    '1': 2, '2': 3, '3': 4, '4': 5, '5': 6,
+    '6': 7, '7': 8, '8': 9, '9': 10, '0': 11,
+}
 
 if os.path.exists(FIFO):
     os.unlink(FIFO)
@@ -18,7 +22,7 @@ os.chmod(FIFO, 0o660)
 
 fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
 fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
-for k in (KEY_BACK, KEY_ESC, KEY_LEFTALT, KEY_LEFT, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_V):
+for k in (KEY_BACK, KEY_ESC, KEY_LEFTALT, KEY_LEFT, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_V, *DIGIT_KEYS.values()):
     fcntl.ioctl(fd, UI_SET_KEYBIT, k)
 
 dev = b'begonia-edge-back'.ljust(80, b'\x00') + struct.pack('<HHHH', 0x03, 0x1234, 0x5679, 1) + struct.pack('<I', 0) + b'\x00' * (4 * 64 * 4)
@@ -32,7 +36,7 @@ def emit(code, val):
 
 def tap(code):
     emit(code, 1)
-    time.sleep(0.02)
+    time.sleep(0.015)
     emit(code, 0)
 
 def combo(mods, key):
@@ -59,6 +63,8 @@ try:
                     combo((KEY_LEFTCTRL,), KEY_V)
                 elif cmd == 'paste_shift':
                     combo((KEY_LEFTCTRL, KEY_LEFTSHIFT), KEY_V)
+                elif cmd.startswith('key:') and len(cmd) == 5 and cmd[4] in DIGIT_KEYS:
+                    tap(DIGIT_KEYS[cmd[4]])
 finally:
     fcntl.ioctl(fd, UI_DEV_DESTROY)
     os.close(fd)

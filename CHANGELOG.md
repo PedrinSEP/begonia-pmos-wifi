@@ -5,6 +5,11 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 
 ## [2026-12-28] — Áudio Speaker, IR Blaster, MT6359 P2/RCV, Mobile UX & Docs Bilíngues
 
+### Adicionado / Added (6ª rodada — Fileira numérica 1-0 + Fix Panfrost Mornye + Boost)
+- **`scripts/clipboard/begonia-clipboard-bar.py` + `edge-back-daemon.py`:** adicionada fileira numérica permanente **`1 2 3 4 5 6 7 8 9 0`** estilo Gboard logo abaixo da barra de área de transferência (`key:<digit>` via `uinput`, feedback háptico, zero perda de foco).
+- **`Mornye` (`com.zarz.mornye`):** diagnosticado `panfrost 13040000.gpu` `TRANSLATION_FAULT_3` / `JOB_BUS_FAULT` / `gpu sched timeout` (travadas de 500 ms por frame no Mali-G76). Aplicado override Flatpak `PAN_MESA_DEBUG=noafbc`, `MESA_NO_ERROR=1`, `GDK_GL=gles`.
+- **`scripts/perf/begonia-perf-tune.sh`:** piso ajustado para `policy0=1.175 GHz`, `policy6=1.419 GHz`, `gpu min=520 MHz` (ainda escala dinamicamente até `2.0 / 2.05 GHz` e `900 MHz`) + cache de fontes atualizado (`fc-cache`).
+
 ### Adicionado / Added (5ª rodada — Barra de Clipboard estilo Gboard)
 - **`scripts/clipboard/begonia-clipboard-bar.py` + `.service`:** faixa flutuante GTK4/`Gtk4LayerShell` (`KeyboardMode.NONE`, zero perda de foco) que aparece automaticamente acima do `plasma-keyboard` quando `org.kde.kwin.VirtualKeyboard.visible` fica `true`. Guarda os últimos 12 itens via `wl-paste --watch cliphist store`, e tocar em qualquer chip copia + cola automaticamente (`Ctrl+V`, ou `Ctrl+Shift+V` em terminais via `begonia-back-ctx`).
 - **`scripts/edge-back/edge-back-daemon.py`:** adicionados comandos `paste` (`KEY_LEFTCTRL` + `KEY_V`) e `paste_shift` (`KEY_LEFTCTRL` + `KEY_LEFTSHIFT` + `KEY_V`).

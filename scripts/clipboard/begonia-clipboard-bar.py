@@ -62,6 +62,20 @@ button.row {
 button.row:active {
     background: rgba(90, 200, 145, 0.45);
 }
+button.numkey {
+    background: rgba(255, 255, 255, 0.09);
+    color: #f4f7f6;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    padding: 4px 0px;
+    font-family: "Noto Sans";
+    font-size: 15px;
+    font-weight: 600;
+    min-height: 36px;
+}
+button.numkey:active {
+    background: rgba(110, 195, 155, 0.50);
+}
 button.iconbtn {
     background: rgba(255, 255, 255, 0.10);
     color: #e4eae8;
@@ -118,10 +132,17 @@ def load_margin_bottom():
     if os.path.exists(CONF_PATH):
         try:
             cfg.read(CONF_PATH)
-            return cfg.getint('bar', 'margin_bottom', fallback=395)
+            return cfg.getint('bar', 'margin_bottom', fallback=365)
         except Exception:
             pass
-    return 395
+    return 365
+
+def emit_key(digit):
+    try:
+        with open(FIFO_PATH, 'w') as f:
+            f.write(f'key:{digit}\n')
+    except Exception:
+        pass
 
 def haptic_tick():
     try:
@@ -256,7 +277,8 @@ class ClipboardBar(Gtk.Application):
             return
         self.drawer_revealer.set_reveal_child(self.expanded)
         self.more_btn.set_label(('▴ Fechar' if self.expanded else f'▾ {len(self.items)}'))
-        should_show = self.kbd_visible and not self.dismissed_for_session and bool(self.items)
+        should_show = self.kbd_visible and not self.dismissed_for_session
+        self.top_row.set_visible(bool(self.items))
         self.win.set_visible(should_show)
 
     def paste_cid(self, cid):
@@ -278,6 +300,10 @@ class ClipboardBar(Gtk.Application):
 
     def on_latest_clicked(self, btn):
         self.paste_cid(self.latest_cid)
+
+    def on_num_clicked(self, btn, digit):
+        haptic_tick()
+        emit_key(digit)
 
     def on_more_clicked(self, btn):
         haptic_tick()
@@ -439,6 +465,20 @@ class ClipboardBar(Gtk.Application):
         self.top_row.append(btn_x)
 
         self.root_box.append(self.top_row)
+
+        # Gboard-style permanent 1-0 number row right above the virtual keyboard
+        num_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        num_row.set_homogeneous(True)
+        num_row.set_hexpand(True)
+        for d in '1234567890':
+            nb = Gtk.Button(label=d)
+            nb.add_css_class('numkey')
+            nb.set_can_focus(False)
+            nb.set_focus_on_click(False)
+            nb.connect('clicked', self.on_num_clicked, d)
+            num_row.append(nb)
+        self.root_box.append(num_row)
+
         self.win.set_child(self.root_box)
 
         self.kbd_visible = self.query_kbd_visible()
