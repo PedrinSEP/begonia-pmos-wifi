@@ -28,6 +28,7 @@
 #include <linux/irqdomain.h>
 #include <linux/interrupt.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/dma-mapping.h>
 #include <linux/hrtimer.h>
@@ -88,9 +89,9 @@ static unsigned int mtkaif_cfg0 = 0x80010000; /* PROTOCOL_2_CLK_P2 + CLKINV_ADC 
 module_param(mtkaif_cfg0, uint, 0644);
 MODULE_PARM_DESC(mtkaif_cfg0, "AFE_ADDA_MTKAIF_CFG0 value (default: 0x80010000)");
 
-static bool ul_hpf = true; /* Enable ULCF_CFG_EN_CTL (BIT 31) DC-removal filter */
+static bool ul_hpf = true; /* Enable UL_IIR_ON_TMP_CTL (BIT 10) + 50Hz HPF (4 << 7) DC blocker */
 module_param(ul_hpf, bool, 0644);
-MODULE_PARM_DESC(ul_hpf, "Enable AFE_ADDA_UL_SRC_CON0 HPF/CF filter (default: 1)");
+MODULE_PARM_DESC(ul_hpf, "Enable AFE_ADDA_UL_SRC_CON0 hardware 50Hz IIR DC-removal filter (default: 1)");
 
 struct mt6785_mic_card {
 	struct device *dev;
@@ -266,8 +267,8 @@ static int mic_prepare(struct snd_pcm_substream *sub)
 	afe_update_bits(mic, AFE_CONN21, BIT(I_ADDA_UL_CH1), BIT(I_ADDA_UL_CH1));
 	afe_update_bits(mic, AFE_CONN22, BIT(I_ADDA_UL_CH2), BIT(I_ADDA_UL_CH2));
 	afe_update_bits(mic, AFE_ADDA_UL_SRC_CON0,
-			BIT(31) | (0x7 << UL_VOICE_MODE_CH1_CH2_SFT),
-			(ul_hpf ? BIT(31) : 0) | (ul_fs << UL_VOICE_MODE_CH1_CH2_SFT));
+			BIT(31) | BIT(10) | (0x7 << 7) | (0x7 << UL_VOICE_MODE_CH1_CH2_SFT),
+			(ul_hpf ? (BIT(10) | (4 << 7)) : 0) | (ul_fs << UL_VOICE_MODE_CH1_CH2_SFT));
 	/* MTKAIF_PROTOCOL_2_CLK_P2 RX FIFO enable (exact Begonia mt6785-mt6359.c!) */
 	writel(mtkaif_cfg0, mic->base + AFE_ADDA_MTKAIF_CFG0);
 	writel(0x38, mic->base + AFE_AUD_PAD_TOP);
@@ -300,13 +301,15 @@ static int mic_trigger(struct snd_pcm_substream *sub, int cmd)
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
 	case SNDRV_PCM_TRIGGER_RESUME:
-		writel(0x38, mic->base + AFE_AUD_PAD_TOP);
-		writel(0x39, mic->base + AFE_AUD_PAD_TOP);
+		/* Enable AFE & ADDA clocks FIRST so MTKAIF RX FIFO locks on the very first open! */
 		afe_update_bits(mic, AFE_DAC_CON0,
 				BIT(AFE_ON_SFT) | BIT(VUL12_ON_SFT),
 				BIT(AFE_ON_SFT) | BIT(VUL12_ON_SFT));
 		afe_update_bits(mic, AFE_ADDA_UL_DL_CON0,
 				BIT(ADDA_AFE_ON_SFT), BIT(ADDA_AFE_ON_SFT));
+		udelay(50);
+		writel(0x38, mic->base + AFE_AUD_PAD_TOP);
+		writel(0x39, mic->base + AFE_AUD_PAD_TOP);
 		afe_update_bits(mic, AFE_ADDA_UL_SRC_CON0,
 				BIT(UL_SRC_ON_TMP_CTL_SFT),
 				BIT(UL_SRC_ON_TMP_CTL_SFT));

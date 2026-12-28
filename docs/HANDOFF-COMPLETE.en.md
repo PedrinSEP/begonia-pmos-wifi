@@ -121,4 +121,5 @@ sudo umount /tmp/vendor-ro
 - **Thermal:** no `thermal_zone*` currently loaded (`CONFIG_MTK_LVTS_THERMAL=m`, `CONFIG_MTK_THERMAL=m`).
 - **Microphones / ACCDET:** next step after physical `mt6359_begonia` listening test.
 - **Packaging:** eventually build two reproducible zips (**fastboot** and **TWRP**).
+- **Future research — CheipOS:** study the **CheipOS** project in detail (~15 min video): ~1 GB RAM footprint, custom mobile UI, and **Waydroid** integration for Android apps. Evaluate both porting ideas/features into our setup and running CheipOS userspace/UI on top of our verified `xiaomi-begonia` kernel/drivers (audio, BT, Wi-Fi, IR, etc. are UI-agnostic). Pause further Plasma Mobile UI polish until after this evaluation.
 - **Security:** revoke any old GitHub token and use an SSH key or minimal-scope fine-grained PAT.

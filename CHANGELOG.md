@@ -5,6 +5,20 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 
 ## [2026-12-28] — Áudio Speaker, IR Blaster, MT6359 P2/RCV, Mobile UX & Docs Bilíngues
 
+### Verificado ao vivo / Verified live (11ª rodada — Lockscreen swipe/PIN, diagnóstico `VUL12` & nota CheipOS)
+- **Tela de bloqueio (`configs/plasma-mobile/FlickContainer.qml`):**
+  - Causa raiz de sumir com 1 toque: no C++ do `kscreenlocker` (`KSldApp::userActivity()`), `if (isGraceTime() || !m_requirePassword) unlock();` destrava em qualquer toque quando `RequirePassword=false`.
+  - Mantidos `RequirePassword=true`, `LockGrace=0` e `FlickContainer.qml` com limite estrito de **35%** no swipe (`movingUp = __oldPosition < position; if (movingUp && openFactor >= 0.35)`). `/etc/pam.d/kde` mantido no padrão nativo (sem `pam_permit.so`, que travava no fundo desfocado).
+- **Microfone (`audio-mt6785-mic/mt6785_afe_begonia_mic.c`, WIP):**
+  - Habilitado filtro HPF IIR de **50 Hz** em hardware (`UL_IIR_ON_TMP_CTL` `BIT(10)` + `4 << 7`) zerando o offset DC.
+  - Corrigida ordem de startup em `mic_trigger(START)` (`AFE_ON`/`ADDA_AFE_ON` + `udelay(50)` antes de `AFE_AUD_PAD_TOP` `0x38→0x39`), e confirmado via `mon1`/`lch`/`rch` por que a 1ª abertura vinha zerada (`mon1=0x0` vs `0x18400000`).
+  - Diagnóstico com `ul_hpf=0`: **`L (AIN0)`** satura no trilho (`+32375.0`), por isso o HPF zera após ~168 ms; **`R (AIN2)`** faz rampa linear (`+403 ± 20` / 50 ms) e fica limpo (`mean=0.0, rms=2.1, pk=12`) com `ul_hpf=1`. Próximo passo: ajustar ganho/bias de `L` (`AUDENC_ANA_CON0`) e validar voz/palma ao vivo.
+- **Auditoria Fase 2 (somente leitura):**
+  - **Térmico:** `lvts_thermal.ko.zst` em `/lib/modules/6.16.4/kernel/drivers/thermal/mediatek/` já suporta **`mediatek,mt6785-lvts`**, porém exige `nvmem-cells` (min 3), e `/sys/bus/nvmem/devices/` ainda está vazio — requer nó DT de `efuse` + `lvts`.
+  - **Bateria (`patches/0021`):** em descarga (`online=0 Discharging`), `current_now` já lê negativo (`-619507` uA); validar com carregador plugado antes de aplicar `0021`.
+  - **Empacotamento:** `packaging/build-zips.sh --dry-run` validado (`fastboot` + `twrp`).
+- **Pesquisa futura — CheipOS:** registrada em `docs/HANDOFF-COMPLETO.md` e `.en.md` (proposta ~1 GB RAM, UI mobile própria e Waydroid); polimento adicional da UI do Plasma Mobile pausado até avaliarmos o CheipOS sobre o nosso kernel/drivers.
+
 ### Verificado ao vivo / Verified live (10ª rodada — Cold reboot, Earpiece, IR TV real, KDE Connect & UX!)
 - **Reboot frio (43 s):** `0` unidades falhando (sistema e usuário); todos os drivers, `begonia-jackd`, `begonia-vold`, `begonia-clipboard-bar`, `begonia-perf-tune`, `/dev/lirc0`, `kmix` desvinculado, `QML_XHR_ALLOW_FILE_READ=1`, `wlan0` e preset `xiaomi,begonia.conf` sobem sozinhos.
 - **Earpiece (`mt6359_begonia` `mode=rcv`):** **100% confirmado ao vivo** em hardware real — todas as 3 saídas de áudio (speaker, P2 e earpiece) limpas!
