@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * MT6785 eFuse + LVTS thermal sensor Device Tree snippet for xiaomi-begonia.
+ *
+ * All addresses, IRQ, and eFuse calibration offsets verified directly against
+ * xiaomi-begonia-dev/android_kernel_xiaomi_mt6785 (branch: fifteen):
+ *   - arch/arm64/boot/dts/mediatek/mt6785.dts:
+ *       therm_ctrl@1100b000, GIC_SPI 100 IRQ_TYPE_LEVEL_LOW, CLK_INFRA_THERM
+ *       efusec@11c10000 (size 0x1000)
+ *   - drivers/misc/mediatek/thermal/mt6785/src/mtk_lvts_tc.c:
+ *       temp[0]  = 0x01b0 (golden_temp)          -> bytes  0..3
+ *       temp[1]  = 0x01c8 (BIG_CPU0 count_r)     -> bytes  4..7
+ *       temp[3]  = 0x01cc (BIG_CPU1 count_r)     -> bytes  8..11
+ *       temp[5]  = 0x093c (LITTLE_CPU0 count_r)  -> bytes 12..15
+ *       temp[7]  = 0x0940 (LITTLE_CPU1 count_r)  -> bytes 16..19
+ *       temp[9]  = 0x0944 (LITTLE_CPU2 count_r)  -> bytes 20..23
+ *       temp[11] = 0x0948 (GPU0 count_r)         -> bytes 24..27
+ *       temp[12] = 0x094c (GPU1 count_r)         -> bytes 28..31
+ *       temp[13] = 0x0950 (VPU count_r)          -> bytes 32..35
+ *
+ * Exact byte-for-byte match with drivers/thermal/mediatek/lvts_thermal.c
+ * (mt6785_lvts_data_ctrl in mainline 6.16.4, which requires 3 nvmem-cells!).
+ *
+ * IMPORTANT: Always back up /dev/sdc34 before patching & flashing boot.img.
+ * Also double-check IRQ trigger (LEVEL_LOW vs LEVEL_HIGH) during first probe.
+ */
+
+#include <dt-bindings/clock/mediatek,mt6785-clk.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/reset/mediatek,mt6785-resets.h>
+#include <dt-bindings/thermal/mediatek,lvts-thermal.h>
+
+&soc {
+	efuse: efuse@11c10000 {
+		compatible = "mediatek,mt6785-efuse", "mediatek,efuse";
+		reg = <0 0x11c10000 0 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		lvts_efuse_data1: calib@1b0 {
+			reg = <0x1b0 0x4>;
+		};
+
+		lvts_efuse_data2: calib@1c8 {
+			reg = <0x1c8 0x8>;
+		};
+
+		lvts_efuse_data3: calib@93c {
+			reg = <0x93c 0x1c>;
+		};
+	};
+
+	lvts: thermal-sensor@1100b000 {
+		compatible = "mediatek,mt6785-lvts";
+		reg = <0 0x1100b000 0 0x1000>;
+		interrupts = <GIC_SPI 100 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&infracfg_ao CLK_INFRA_THERM>;
+		resets = <&infracfg_ao MT6785_INFRA_THERM_CTRL_RST>;
+		nvmem-cells = <&lvts_efuse_data1>,
+			      <&lvts_efuse_data2>,
+			      <&lvts_efuse_data3>;
+		nvmem-cell-names = "lvts-calib-data-1",
+				   "lvts-calib-data-2",
+				   "lvts-calib-data-3";
+		#thermal-sensor-cells = <1>;
+	};
+};
+
+/ {
+	thermal_zones: thermal-zones {
+		cpu-big0-thermal {
+			polling-delay = <1000>;
+			polling-delay-passive = <250>;
+			thermal-sensors = <&lvts MT6785_BIG_CPU0>;
+
+			trips {
+				big0_alert: trip-alert {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				big0_crit: trip-crit {
+					temperature = <105000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
+
+		cpu-little0-thermal {
+			polling-delay = <1000>;
+			polling-delay-passive = <250>;
+			thermal-sensors = <&lvts MT6785_LITTLE_CPU0>;
+
+			trips {
+				lit0_alert: trip-alert {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				lit0_crit: trip-crit {
+					temperature = <105000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
+
+		gpu0-thermal {
+			polling-delay = <1000>;
+			polling-delay-passive = <250>;
+			thermal-sensors = <&lvts MT6785_GPU0>;
+
+			trips {
+				gpu0_alert: trip-alert {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				gpu0_crit: trip-crit {
+					temperature = <105000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
+	};
+};

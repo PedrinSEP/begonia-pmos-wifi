@@ -16,11 +16,13 @@
   - Clock: **`CLK_INFRA_THERM = 9`** (`include/dt-bindings/clock/mediatek,mt6785-clk.h`).
   - Reset: **`MT6785_INFRA_THERM_CTRL_RST = 0`** (`include/dt-bindings/reset/mediatek,mt6785-resets.h`).
 
-## O que falta para ativar em hardware real (próximo patch DTB `0022`)
+## Status atualizado — patch pronto!
 
-1. **`/sys/bus/nvmem/devices/` está vazio** — o binding `mediatek,lvts-thermal.yaml` exige **`nvmem-cells` (mín. 3 células, 36+ bytes)** lidas em `lvts_calibration_read()`.
-2. Confirmar no DT/kernel downstream (`xiaomi-begonia-dev/android_kernel_xiaomi_mt6785`, `mt6785.dts`):
-   - Endereço físico e tamanho do bloco **`efuse` / `devinfo`** (tipicamente `0x11c10000` / `0x11f10000`) e offsets exatos dos 3 registros de calibração LVTS.
-   - Endereço físico e **SPI IRQ** exatos do bloco **`lvts`** no MT6785.
-3. Fazer backup completo do `/dev/sdc34` (boot atual) antes de aplicar o patch `0022` com `efuse` + `lvts` + `thermal-zones` (trips `passive`/`critical`).
-4. Validar leitura em `/sys/class/thermal/thermal_zone*/temp` (milli-°C plausíveis, ~30–50 °C em idle).
+Patch criado em **[patches/0022-mt6785-lvts-thermal.dtsi](../patches/0022-mt6785-lvts-thermal.dtsi)** com os endereços, IRQ e offsets **exatos** extraídos de `xiaomi-begonia-dev/android_kernel_xiaomi_mt6785` (`fifteen`):
+- `efuse@11c10000` (3 células: `0x1b0/0x4`, `0x1c8/0x8`, `0x93c/0x1c` — encaixe byte a byte em `mt6785_lvts_data_ctrl`!)
+- `thermal-sensor@1100b000`, `GIC_SPI 100 IRQ_TYPE_LEVEL_LOW`, `CLK_INFRA_THERM` (`9`), `MT6785_INFRA_THERM_CTRL_RST` (`0`).
+
+### Próximo passo seguro
+1. Fazer backup completo do `/dev/sdc34` antes de aplicar o `0022` e gravar `boot.img`.
+2. Conferir polaridade do `GIC_SPI 100` (`LEVEL_LOW` vs `LEVEL_HIGH`) no primeiro probe.
+3. Validar `/sys/class/thermal/thermal_zone*/temp` (~30–50 °C em idle).
