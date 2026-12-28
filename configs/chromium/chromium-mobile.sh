@@ -15,7 +15,6 @@ exec /usr/sbin/chromium-browser \
   --enable-pinch \
   --force-device-scale-factor=0.81 \
   --enable-smooth-scrolling \
-  --disable-gpu-sandbox \
   --password-store=basic \
   --no-default-browser-check \
   "$@"
