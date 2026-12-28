@@ -20,12 +20,13 @@ Community project running **postmarketOS edge (mainline kernel `6.16.4`)** on th
 | **IR Blaster** | ✅ Working | `pwm-mediatek` + `pwm-ir-tx` (`GPIO 26` / `PWM_0`) | `/dev/lirc0` auto-loads on boot; 38 kHz burst tested |
 | **Battery & USB-C** | ⚠️ Partial | `mt6359-fgadc` + `mt6360-chg` / `tcpm` | Charges normally (`Charging`); `upower` may report `discharging` due to negative `current_now` sign |
 | **3.5mm Jack (`HPL`/`HPR`) & Earpiece (`RCV`)** | 🧪 Registers OK | `mt6359_begonia.ko` | Clean PMIC `MT6359` enable/disable (`0 dB`), pending physical listening test |
-| **Microphones (`AIN0`/`AIN2`)** | ⏳ Pending | `mt6785_afe_begonia` (`UL1` DMA TBD) | Routing mapped from `/vendor/etc/audio_device.xml` |
-| **Headset jack detect (ACCDET)** | ⏳ Pending | `mt6359-accdet.c` (present in `ksrc`) | To be compiled as `.ko` and wired in DT |
+| **Microphones (`AIN0`/`AIN2`)** | 🧪 Compiled (PC) | `audio-mt6785-mic/mt6785_afe_begonia_mic.c` | `VUL12` + `AFE_CONN21/22` + `IRQ1` compiled (`enable_hw=0` safe default); pending on-device test |
+| **Headset jack detect (ACCDET)** | 🧪 Compiled (PC) | `mt6359-accdet.ko.zst` (from `ksrc`) | Compiled cleanly on `6.16.4`; pending DT wiring & physical test |
+| **Thermal sensors** | 🧪 Compiled (PC) | `lvts_thermal.ko.zst` + `auxadc_thermal.ko.zst` | `6.16.4` already ships native `mediatek,mt6785-lvts`; ready to test |
 | **Sensors (IIO)** | ✅ Working | `bmi120` (accel+gyro), `ak09918` (mag), `stk3310` (prox/light) | — |
 | **NFC / Haptic / Keys / RTC** | ✅ Working | `nxp-nci-i2c`, `regulator-haptic`, `mt6779-keypad`, `rtc_mt6397` | — |
 | **Fingerprint (`fp_wakeup`)** | ❌ Not supported | `fp-wakeup/fp_wakeup.c` (tested & unloaded) | `GPIO4` / `IRQ31` stays at `0` without SPI init via proprietary TEE (`Trustonic`/`Beanpod`) |
-| **Camera** | ❌ Long-term | — | Missing mainline `seninf` + `camsys` V4L2/ISP for MT6785 |
+| **Camera** | 🟡 Partial (I2C only) | `ov8856.ko.zst` + `ov02a10.ko.zst` compiled | Missing `seninf` + `camsys` V4L2/ISP for MT6785 — see [CAMERA-STATUS.en.md](docs/CAMERA-STATUS.en.md) |
 | **Cellular Modem / Calls** | ❌ Out of scope | — | Requires proprietary MediaTek `CCCI` IPC |
 
 ---
@@ -39,13 +40,17 @@ Community project running **postmarketOS edge (mainline kernel `6.16.4`)** on th
 ├── README.md                         # Portuguese guide (default)
 ├── README.en.md                      # English guide (this file)
 ├── audio-mt6785/                     # MT6785 ALSA PCM/AFE driver (DL1 + APLL2 + MT_SYSIRQ 184)
+├── audio-mt6785-mic/                 # Experimental VUL12/UL1 capture driver (enable_hw=0 safe default)
 ├── tfa9874-begonia/                  # NXP TFA9874 SmartPA driver (factory init + keepalive)
 ├── mt6359-begonia/                   # MT6359 analog driver (HPL/HPR headphones + RCV earpiece + SGEN)
 ├── bt-mtk-wmt/                       # Native BlueZ bt_mtk_wmt.c driver (with HCI 0x0c77 fix)
 ├── fp-wakeup/                        # KEY_WAKEUP experiment (does not work without TEE)
+├── scripts/                          # Synced device scripts (Android back gesture, KWin, agy-rc, .deb)
+├── packaging/                        # Reproducible fastboot + TWRP zip builder
 ├── patches/
 │   ├── 0019-mt6785-xiaomi-begonia-audio-i2c6.dtsi   # AFE + i2c6 TFA9874 + pinmux + vaud18
-│   └── 0020-mt6785-xiaomi-begonia-ir-tx.dtsi        # IR Blaster pwm-ir-tx (GPIO 26 / PWM_0)
+│   ├── 0020-mt6785-xiaomi-begonia-ir-tx.dtsi        # IR Blaster pwm-ir-tx (GPIO 26 / PWM_0)
+│   └── 0021-power-supply-mt6359-fgadc-invert-current-polarity.patch  # Fix current_now sign (upower)
 ├── configs/                          # Verified host config snippets
 │   ├── modprobe.d/                   # enable_hw=1 and always_on=1
 │   ├── systemd/mediatek-wifi.service.d/10-bt.conf   # Correct Wi-Fi -> BT boot order

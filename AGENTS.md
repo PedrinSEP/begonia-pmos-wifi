@@ -42,16 +42,23 @@ Se você é um agente de IA (Antigravity, Claude, Codex, etc.) assumindo este re
 - **Wayland:** `WAYLAND_DISPLAY=wayland-1` (não `wayland-0`). Teclado virtual: `/usr/share/applications/org.kde.plasma.keyboard.desktop`.
 - **Fingerprint (`fp_wakeup`):** **NÃO funciona** — `GPIO4`/`IRQ31` fica em `0` sem inicialização SPI via TEE (`Trustonic`/`Beanpod`). Não perder tempo retestando sem TEE.
 
+### Já compilados no PC (prontos para instalar quando o usuário estiver perto do celular)
+- `~/pmos-begonia-build/compiled-staging/` contém (todos `6.16.4 SMP preempt mod_unload aarch64`):
+  - `mt6785_afe_begonia_mic.ko.zst` (`audio-mt6785-mic/`, captura `VUL12`/`UL1`, `enable_hw=0` seguro)
+  - `mt6359-accdet.ko.zst` (detecção de fone P2)
+  - `lvts_thermal.ko.zst` (suporte nativo `mediatek,mt6785-lvts`) + `auxadc_thermal.ko.zst`
+  - `ov8856.ko.zst` + `ov02a10.ko.zst` (sensores I2C de câmera; falta pipeline `seninf`+`camsys`)
+- Patch pronto para próximo build de kernel: `patches/0021-power-supply-mt6359-fgadc-invert-current-polarity.patch` (fix do sinal negativo de `current_now` / `upower`).
+- Scripts de gestos/KWin/`agy-rc`/`.deb` **já sincronizados** em `scripts/`.
+- Empacotamento reproduzível **fastboot + TWRP** pronto em `packaging/build-zips.sh`.
+
 ## 4. Próximos Passos Recomendados
 
 1. **Testar fisicamente** `mt6359_begonia` (fones P2 `mode=hp` / `hp_sgen` e earpiece `mode=rcv` / `rcv_sgen`).
-2. **Microfones (`UL1` DMA):** implementar captura em `audio-mt6785/mt6785_afe_begonia.c` usando o roteamento de `audio_device.xml` (`AIN0` Mic1 principal, `AIN2` Mic2 secundário).
-3. **Detecção de fone (`mt6359-accdet`):** compilar `sound/soc/codecs/mt6359-accdet.c` como `.ko` e adicionar as propriedades de `accdet` do DTBO stock (`/dev/sdc36`).
-4. **Fix `upower` / bateria:** corrigir o sinal negativo de `current_now` no `mt6359-fgadc` para o ícone de carregamento aparecer corretamente na barra do Plasma Mobile.
-5. **Térmico (`thermal_zone*`):** investigar `mtk_lvts_thermal` / `mtk_thermal` (`=m` no kernel).
-6. **Sincronizar scripts do telefone para o repo** (na próxima sessão com acesso ao celular): `edge-back-daemon.py`, script GTK4 `android-back-gesture`, KWin script `begonia-back-ctx`, `agy-rc-supervisor.sh` e `begonia-agy-rc.service`.
-7. **Empacotamento final:** gerar dois zips (**fastboot** + **TWRP**) reproduzíveis com todo o estado estável.
-8. **Longo prazo:** câmera (`seninf` + `camsys` V4L2/ISP) e otimizações finas de animação/fluidez do Plasma Mobile.
+2. **Instalar e testar os 6 módulos pré-compilados** (`mt6785_afe_begonia_mic`, `mt6359-accdet`, `lvts_thermal`, `auxadc_thermal`, e checar DT de `accdet`/térmico).
+3. **Aplicar patch `0021`** no próximo rebuild do kernel para corrigir `upower`/bateria (`current_now` positivo ao carregar).
+4. **Gerar os 2 zips finais** com `packaging/build-zips.sh` (**fastboot** + **TWRP**).
+5. **Longo prazo:** câmera (`seninf` + `camsys` V4L2/ISP — ver `docs/CAMERA-STATUS.md`) e polimento fino das animações de recentes no Plasma Mobile.
 
 ## 5. Onde Ler Mais
 

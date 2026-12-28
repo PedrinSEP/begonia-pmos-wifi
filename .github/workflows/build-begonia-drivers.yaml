@@ -1,4 +1,4 @@
-name: Build begonia out-of-tree drivers (audio + tfa9874 + mt6359 + fp_wakeup)
+name: Build begonia out-of-tree drivers (audio + mic + tfa9874 + mt6359 + accdet + thermal + cam sensors + fp_wakeup)
 
 on:
   workflow_dispatch:
@@ -28,12 +28,12 @@ jobs:
           sed -i 's/^CONFIG_LOCALVERSION_AUTO=y/# CONFIG_LOCALVERSION_AUTO is not set/' /tmp/ksrc/.config
           make -C /tmp/ksrc ARCH=arm64 -j"$(nproc)" modules_prepare
 
-      - name: Compile fp_wakeup.ko, tfa9874_begonia.ko, mt6785_afe_begonia.ko, mt6359_begonia.ko
+      - name: Compile begonia custom drivers
         run: |
           set -euo pipefail
           mkdir -p /tmp/drv-out
 
-          for dir in fp-wakeup tfa9874-begonia audio-mt6785 mt6359-begonia; do
+          for dir in fp-wakeup tfa9874-begonia audio-mt6785 audio-mt6785-mic mt6359-begonia; do
             echo "=== Building ${dir} ==="
             make -C /tmp/ksrc M="$PWD/${dir}" KDIR=/tmp/ksrc ARCH=arm64 KBUILD_MODPOST_WARN=1 -j"$(nproc)" modules
             for ko in "${dir}"/*.ko; do
@@ -45,17 +45,25 @@ jobs:
 
           ls -lh /tmp/drv-out/
 
-      - name: Compile upstream mt6359.c codec out-of-tree (optional)
+      - name: Compile upstream mt6359, mt6359-accdet, thermal & camera sensor modules (optional)
         continue-on-error: true
         run: |
           set -euo pipefail
-          mkdir -p /tmp/mt6359-build
-          cp /tmp/ksrc/sound/soc/codecs/mt6359.{c,h} /tmp/mt6359-build/
-          echo 'obj-m += mt6359.o' > /tmp/mt6359-build/Makefile
-          make -C /tmp/ksrc M=/tmp/mt6359-build KDIR=/tmp/ksrc ARCH=arm64 KBUILD_MODPOST_WARN=1 -j"$(nproc)" modules
-          cp /tmp/mt6359-build/mt6359.ko /tmp/drv-out/
-          modinfo /tmp/drv-out/mt6359.ko
-          zstd -19 -f /tmp/drv-out/mt6359.ko -o /tmp/drv-out/mt6359.ko.zst
+          mkdir -p /tmp/extra-up/codec /tmp/extra-up/thermal /tmp/extra-up/cam
+          cp /tmp/ksrc/sound/soc/codecs/mt6359.{c,h} /tmp/ksrc/sound/soc/codecs/mt6359-accdet.{c,h} /tmp/extra-up/codec/
+          printf 'ccflags-y := -DCONFIG_SND_SOC_MT6359_ACCDET_MODULE\nobj-m += mt6359.o mt6359-accdet.o\n' > /tmp/extra-up/codec/Makefile
+          cp /tmp/ksrc/drivers/thermal/thermal_hwmon.h /tmp/extra-up/
+          cp /tmp/ksrc/drivers/thermal/mediatek/lvts_thermal.c /tmp/ksrc/drivers/thermal/mediatek/auxadc_thermal.c /tmp/extra-up/thermal/
+          printf 'obj-m += lvts_thermal.o auxadc_thermal.o\n' > /tmp/extra-up/thermal/Makefile
+          cp /tmp/ksrc/drivers/media/i2c/ov8856.c /tmp/ksrc/drivers/media/i2c/ov02a10.c /tmp/extra-up/cam/
+          printf 'obj-m += ov8856.o ov02a10.o\n' > /tmp/extra-up/cam/Makefile
+          for sub in codec thermal cam; do
+            make -C /tmp/ksrc M="/tmp/extra-up/$sub" KDIR=/tmp/ksrc ARCH=arm64 KBUILD_MODPOST_WARN=1 -j"$(nproc)" modules
+            for ko in /tmp/extra-up/"$sub"/*.ko; do
+              cp "$ko" /tmp/drv-out/
+              zstd -19 -f "$ko" -o "/tmp/drv-out/$(basename "$ko").zst"
+            done
+          done
 
       - name: Upload begonia drivers artifact
         uses: actions/upload-artifact@v4

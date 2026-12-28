@@ -20,12 +20,13 @@ Projeto comunitário para rodar **postmarketOS edge (kernel mainline `6.16.4`)**
 | **IR Blaster (controle remoto)** | ✅ Funcionando | `pwm-mediatek` + `pwm-ir-tx` (`GPIO 26` / `PWM_0`) | `/dev/lirc0` auto-carregado; burst 38 kHz testado |
 | **Bateria & USB-C** | ⚠️ Parcial | `mt6359-fgadc` + `mt6360-chg` / `tcpm` | Carrega normal (`Charging`); `upower` às vezes mostra `discharging` por sinal invertido em `current_now` |
 | **Fones P2 (`HPL`/`HPR`) e Earpiece (`RCV`)** | 🧪 Registradores OK | `mt6359_begonia.ko` | Liga/desliga limpo no PMIC `MT6359` (`0 dB`), aguardando teste físico de som |
-| **Microfones (`AIN0`/`AIN2`)** | ⏳ Pendente | `mt6785_afe_begonia` (`UL1` DMA a implementar) | Mapeamento extraído de `/vendor/etc/audio_device.xml` |
-| **Detecção de fone (ACCDET)** | ⏳ Pendente | `mt6359-accdet.c` (existe no `ksrc`) | A compilar como `.ko` e configurar DT |
+| **Microfones (`AIN0`/`AIN2`)** | 🧪 Compilado (PC) | `audio-mt6785-mic/mt6785_afe_begonia_mic.c` | `VUL12` + `AFE_CONN21/22` + `IRQ1` compilado (`enable_hw=0` seguro); falta instalar/testar no aparelho |
+| **Detecção de fone (ACCDET)** | 🧪 Compilado (PC) | `mt6359-accdet.ko.zst` (de `ksrc`) | Compilado com sucesso no `6.16.4`; falta wiring DT e teste físico |
+| **Sensores térmicos** | 🧪 Compilado (PC) | `lvts_thermal.ko.zst` + `auxadc_thermal.ko.zst` | `6.16.4` já possui `mediatek,mt6785-lvts` nativo; pronto para teste |
 | **Sensores (IIO)** | ✅ Funcionando | `bmi120` (accel+gyro), `ak09918` (mag), `stk3310` (prox/luz) | — |
 | **NFC / Haptic / Teclas / RTC** | ✅ Funcionando | `nxp-nci-i2c`, `regulator-haptic`, `mt6779-keypad`, `rtc_mt6397` | — |
 | **Sensor de digital (`fp_wakeup`)** | ❌ Não suportado | `fp-wakeup/fp_wakeup.c` (testado e descarregado) | `GPIO4` / `IRQ31` fica em `0` sem inicialização SPI via TEE proprietário (`Trustonic`/`Beanpod`) |
-| **Câmera** | ❌ Longo prazo | — | Falta `seninf` + `camsys` V4L2/ISP mainline para MT6785 |
+| **Câmera** | 🟡 Parcial (só I2C) | `ov8856.ko.zst` + `ov02a10.ko.zst` compilados | Falta `seninf` + `camsys` V4L2/ISP para MT6785 — ver [CAMERA-STATUS.md](docs/CAMERA-STATUS.md) |
 | **Modem 4G / Ligações** | ❌ Fora do escopo | — | Exige IPC proprietário MediaTek `CCCI` |
 
 ---
@@ -39,13 +40,17 @@ Projeto comunitário para rodar **postmarketOS edge (kernel mainline `6.16.4`)**
 ├── README.md                         # Este guia (Português - padrão)
 ├── README.en.md                      # Espelho completo em Inglês
 ├── audio-mt6785/                     # Driver ALSA PCM/AFE MT6785 (DL1 + APLL2 + MT_SYSIRQ 184)
+├── audio-mt6785-mic/                 # Driver experimental captura VUL12/UL1 (enable_hw=0 seguro)
 ├── tfa9874-begonia/                  # Driver SmartPA NXP TFA9874 (sequência de fábrica + keepalive)
 ├── mt6359-begonia/                   # Driver analógico MT6359 (fones P2 HPL/HPR + earpiece RCV + SGEN)
 ├── bt-mtk-wmt/                       # Driver nativo BlueZ bt_mtk_wmt.c (com fix HCI 0x0c77)
 ├── fp-wakeup/                        # Experimento KEY_WAKEUP (não funcional sem TEE)
+├── scripts/                          # Scripts sincronizados do celular (gestos Android, KWin, agy-rc, .deb)
+├── packaging/                        # Gerador reproduzível de zips fastboot + TWRP
 ├── patches/
 │   ├── 0019-mt6785-xiaomi-begonia-audio-i2c6.dtsi   # Áudio AFE + i2c6 TFA9874 + pinmux + vaud18
-│   └── 0020-mt6785-xiaomi-begonia-ir-tx.dtsi        # IR Blaster pwm-ir-tx (GPIO 26 / PWM_0)
+│   ├── 0020-mt6785-xiaomi-begonia-ir-tx.dtsi        # IR Blaster pwm-ir-tx (GPIO 26 / PWM_0)
+│   └── 0021-power-supply-mt6359-fgadc-invert-current-polarity.patch  # Fix sinal current_now (upower)
 ├── configs/                          # Snippets verificados do sistema host
 │   ├── modprobe.d/                   # enable_hw=1 e always_on=1
 │   ├── systemd/mediatek-wifi.service.d/10-bt.conf   # Ordem correta Wi-Fi -> BT no boot

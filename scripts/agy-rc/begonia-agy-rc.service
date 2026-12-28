@@ -1,0 +1,13 @@
+[Unit]
+Description=Antigravity CLI Remote Control Supervisor (begonia-pmos)
+After=network-online.target
+
+[Service]
+Type=simple
+KillMode=process
+ExecStart=/home/user/.local/bin/agy-rc-supervisor.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

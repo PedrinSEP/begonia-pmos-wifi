@@ -5,6 +5,14 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 
 ## [2026-12-28] — Áudio Speaker, IR Blaster, MT6359 P2/RCV, Mobile UX & Docs Bilíngues
 
+### Adicionado / Added (2ª rodada — compilação offline no PC, sem alterar o aparelho)
+- **`scripts/`:** sincronizados em modo read-only todos os scripts do celular (`edge-back-daemon.py`, `edge-back-gesture.sh`, `android-back-gesture.py`, units systemd, KWin script `begonia-back-ctx`, `agy-rc-supervisor.sh`, `begonia-agy-rc.service` e `install-arm64-deb`).
+- **`audio-mt6785-mic/`:** driver experimental de captura `VUL12`/`UL1` (`enable_hw=0` seguro por padrão), compilado com sucesso no `6.16.4` (`109 KB`).
+- **Módulos upstream compilados no `6.16.4` (em staging no PC):** `mt6359-accdet.ko.zst` (131 KB), `lvts_thermal.ko.zst` (108 KB, suporta `mediatek,mt6785-lvts`!), `auxadc_thermal.ko.zst` (100 KB), `ov8856.ko.zst` (148 KB) e `ov02a10.ko.zst` (141 KB).
+- **`patches/0021-power-supply-mt6359-fgadc-invert-current-polarity.patch`:** corrige polaridade invertida de `current_now` no `mt6359-fgadc` para o próximo build de kernel.
+- **`packaging/build-zips.sh` + `packaging/README.md`:** gerador reproduzível de zips **fastboot** + **TWRP** (`--dry-run` validado).
+- **`docs/CAMERA-STATUS.md` / `.en.md`:** mapa honesto e técnico do bloqueio de câmera (`seninf` + `camsys` V4L2/ISP).
+
 ### Adicionado / Added
 - **IR Blaster (`patches/0020-mt6785-xiaomi-begonia-ir-tx.dtsi`):** `pwm-ir-tx` em `GPIO 26` / `PWM_0` (`pwm0@11006000`). Auto-carregado no cold boot (`pwm_mediatek` + `pwm_ir_tx` + `rc_core`), `/dev/lirc0` (`root:plugdev 0660`), burst 38 kHz / 33% duty verificado.
 - **`mt6359-begonia/`:** driver analógico out-of-tree para fones P2 (`HPL`/`HPR`), earpiece (`RCV`) e gerador senoidal interno (`hp_sgen`/`rcv_sgen`). Registradores verificados no PMIC real (`DEC_CON0/1/6/13/14`, `ZCD_CON2/3`).

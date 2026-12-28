@@ -1,0 +1,31 @@
+From: PedrinSEP <130192396+PedrinSEP@users.noreply.github.com>
+Subject: [PATCH] power: supply: mt6359-fgadc: invert current_now polarity on MT6359
+
+On real xiaomi-begonia silicon (MT6359 PMIC + MT6360 charger), while
+mt6360-chg reports status=Charging and voltage rises to 4.20V+,
+mt6359-fgadc reads negative cur_ua (e.g. -808716 uA). Because upower
+and the driver itself treat positive cur_ua as charging, Plasma Mobile
+displays "discharging" while plugged in, OCV IR-drop compensation goes
+in the wrong direction, and time_to_full/time_to_empty are swapped.
+
+Invert *cur_ua in fgadc_hw_read() (and negate dcar accumulation? Keep
+dcar verification note: verify capacity direction over 5 minutes of
+real charging vs discharging after flashing).
+
+NOTE: Must be applied to the kernel build (CONFIG_BATTERY_MT6359_FGADC=y
+is built-in on 6.16.4, not a loadable module).
+
+--- a/drivers/power/supply/mt6359-fgadc.c
++++ b/drivers/power/supply/mt6359-fgadc.c
+@@ -188,8 +188,9 @@ static int fgadc_hw_read(struct mt6359_fgadc *g, int *cur_ua, u32 *car)
+ 	if (ret2)
+ 		return ret2;
+ 
+-	*cur_ua = div_s64((s64)(s16)cur * FG_CUR_LSB_NA * FG_DEFAULT_RSHUNT_UOHM,
+-			  1000LL * g->rshunt_uohm);
++	/* MT6359 reports discharge as positive; invert so charging is positive. */
++	*cur_ua = -div_s64((s64)(s16)cur * FG_CUR_LSB_NA * FG_DEFAULT_RSHUNT_UOHM,
++			   1000LL * g->rshunt_uohm);
+ 	*car = ((car_hi & 0xffff) << 16) | (car_lo & 0xffff);
+ 	return 0;
+ }

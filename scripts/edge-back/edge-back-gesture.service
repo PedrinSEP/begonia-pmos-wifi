@@ -1,0 +1,12 @@
+[Unit]
+Description=Persistent uinput virtual keyboard for Android-style back gesture
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/edge-back-gesture.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

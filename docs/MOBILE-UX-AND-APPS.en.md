@@ -22,7 +22,7 @@ Replaced `lisgd` + ephemeral script (which destroyed its `uinput` device in 50 m
    - Pushes `(class, caption, isDialog, isModal)` over DBus (`org.begonia.BackContext.Update`).
    - **Result:** automatically sends **`KEY_ESC`** on modals, dialogs, and file pickers, and **`KEY_BACK`** on normal apps/browsers!
 
-> *Note:* those three scripts currently live only on the phone and should be synced into `scripts/` on the next session with device access.
+> **Synced!** All three scripts above are version-controlled under [scripts/](../scripts/) (`edge-back/`, `kwin-begonia-back-ctx/`).
 
 ---
 

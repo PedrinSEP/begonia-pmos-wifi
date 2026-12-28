@@ -1,0 +1,17 @@
+#!/bin/sh
+# Instala um pacote .deb ARM64 dentro do container Debian (apps-box) com suporte a Wayland e áudio PipeWire.
+# Uso: install-arm64-deb /caminho/para/pacote-arm64.deb
+set -e
+if [ $# -lt 1 ] || [ ! -f "$1" ]; then
+    echo "Uso: install-arm64-deb /caminho/para/pacote-arm64.deb" >&2
+    exit 1
+fi
+DEB=$(realpath "$1")
+if ! podman container exists apps-box; then
+    echo "Criando container Debian ARM64 (apps-box)..."
+    podman run -d --name apps-box --network=host --ipc=host         -v "$HOME":"$HOME"         -v /run/user/10000:/run/user/10000         -v /tmp/.X11-unix:/tmp/.X11-unix         -e HOME="$HOME"         -e XDG_RUNTIME_DIR=/run/user/10000         -e WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"         docker.io/library/debian:stable-slim sleep infinity
+fi
+podman start apps-box >/dev/null
+podman exec apps-box apt-get update
+podman exec apps-box apt-get install -y "$DEB" || podman exec apps-box apt-get install -fy
+echo "Instalado no container apps-box! Para executar: podman exec -e WAYLAND_DISPLAY=wayland-0 apps-box <comando>"

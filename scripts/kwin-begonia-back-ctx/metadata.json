@@ -1,0 +1,11 @@
+{
+  "KPackageStructure": "KWin/Script",
+  "KPlugin": {
+    "Id": "begonia-back-ctx",
+    "Name": "Begonia Back Context",
+    "Description": "Reports active window type (dialog/modal/browser/app) to android-back-gesture",
+    "Version": "1.0"
+  },
+  "X-Plasma-API": "javascript",
+  "X-Plasma-MainScript": "code/main.js"
+}

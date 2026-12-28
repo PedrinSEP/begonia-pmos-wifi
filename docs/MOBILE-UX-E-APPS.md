@@ -22,7 +22,7 @@ Substituímos `lisgd` + script efêmero (que destruía o dispositivo `uinput` em
    - Publica `(class, caption, isDialog, isModal)` via DBus (`org.begonia.BackContext.Update`).
    - **Resultado:** envia automaticamente **`KEY_ESC`** em modais, diálogos e seletores de arquivo, e **`KEY_BACK`** em apps e navegadores normais!
 
-> *Nota:* os scripts acima ainda vivem somente no celular e devem ser copiados para este repo (`scripts/`) na próxima sessão com acesso ao aparelho.
+> **Sincronizado!** Todos os scripts acima estão versionados em [scripts/](../scripts/) (`edge-back/`, `kwin-begonia-back-ctx/`).
 
 ---
 
