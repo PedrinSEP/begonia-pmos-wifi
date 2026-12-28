@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Enable SPI0 for the FPC1022/FPC1511 fingerprint sensor (HWID 0x1023)
+ * on Xiaomi Redmi Note 8 Pro (xiaomi-begonia).
+ *
+ * Adapted from Kreata Media (darkonline/nura-xiaomi-begonia) patch 0115
+ * into a standalone overlay to avoid context dependency on skipped ASoC
+ * patches (0040/0042).
+ *
+ * Hardware facts:
+ *   - SPI0, CS0, reset GPIO3, IRQ GPIO4
+ *   - Not TEE-locked; bound to spidev via driver_override for userspace fpcd
+ *   - Pins left as configured by Little Kernel bootloader
+ */
+
+&spi0 {
+	mediatek,pad-select = <0>;
+	status = "okay";
+
+	fingerprint@0 {
+		compatible = "fpc,fpc1022";
+		reg = <0>;
+		spi-max-frequency = <4800000>;
+	};
+};
