@@ -22,3 +22,7 @@ audio_device.xml
 *.pem
 *.key
 .git-credentials
+
+# Python bytecode
+__pycache__/
+*.pyc
