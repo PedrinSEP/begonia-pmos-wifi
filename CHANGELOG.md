@@ -22,7 +22,12 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
   - **Térmico:** `lvts_thermal.ko.zst` em `/lib/modules/6.16.4/kernel/drivers/thermal/mediatek/` já suporta **`mediatek,mt6785-lvts`**, porém exige `nvmem-cells` (min 3), e `/sys/bus/nvmem/devices/` ainda está vazio — requer nó DT de `efuse` + `lvts`.
   - **Bateria (`patches/0021`):** **JÁ APLICADO/CORRETO no kernel `6.16.4` atual!** Verificado ao vivo em Hardware: `Charging` (`online=1, Fast, V=4.341 V`) lê **`+863037 uA`** (positivo) e `Discharging` (`online=0, V=4.162 V`) lê **`-601807 uA`** (negativo). **NÃO reaplicar `0021`**.
   - **Empacotamento:** `packaging/build-zips.sh --dry-run` validado (`fastboot` + `twrp`).
-- **Pesquisa futura — CheipOS:** registrada em `docs/HANDOFF-COMPLETO.md` e `.en.md` (proposta ~1 GB RAM, UI mobile própria e Waydroid); polimento adicional da UI do Plasma Mobile pausado até avaliarmos o CheipOS sobre o nosso kernel/drivers.
+- **Persistência automática do microfone no boot / PipeWire:**
+  - Adicionados `configs/modprobe.d/mt6785-afe-mic.conf`, `configs/modprobe.d/mt6359-begonia.conf`, `scripts/audio/begonia-mic-init` e `configs/systemd/begonia-mic-init.service` (`enabled` e `active`).
+  - Executa automaticamente no boot a trava `ADDA_AFE_ON=1` → `mic_en 0→1`. Validado ao vivo via **`pw-record` (PipeWire)**: `n=187392 | L nz=95281 pk=256 | R nz=95182 pk=256` na primeira chamada!
+- **Pesquisa Cheip OS concluída (`docs/CHEIPOS-RESEARCH.md` / `.en.md`):**
+  - Mapeado **`cheipstudio-cmyk/cheip-os`**: baseado em **Linux mainline + postmarketOS** (mesma base do nosso port!), UI **`cheip-shell` em Rust + Slint via DRM/KMS** (roda em 1 GB de RAM) e loja unificada (Rust + Alpine + **Waydroid**). No `xiaomi-begonia` (**6 GB RAM** + 4/4 áudios + Wi-Fi + BT + IR validados!), Waydroid tem folga total!
+- **Térmico (`mediatek,mt6785-lvts`) — pré-requisito mapeado:** `lvts_thermal.ko.zst` exige `nvmem-cells` (min 3), `reg`, `interrupts`, `clocks` e `resets` (conforme `mediatek,lvts-thermal.yaml`); `/sys/bus/nvmem/devices/` ainda está vazio até adicionarmos o nó DT `efuse` + `lvts` no próximo patch DTB (com backup de `/dev/sdc34`).
 
 ### Verificado ao vivo / Verified live (10ª rodada — Cold reboot, Earpiece, IR TV real, KDE Connect & UX!)
 - **Reboot frio (43 s):** `0` unidades falhando (sistema e usuário); todos os drivers, `begonia-jackd`, `begonia-vold`, `begonia-clipboard-bar`, `begonia-perf-tune`, `/dev/lirc0`, `kmix` desvinculado, `QML_XHR_ALLOW_FILE_READ=1`, `wlan0` e preset `xiaomi,begonia.conf` sobem sozinhos.

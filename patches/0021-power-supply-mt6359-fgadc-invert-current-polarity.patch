@@ -1,5 +1,13 @@
 From: PedrinSEP <130192396+PedrinSEP@users.noreply.github.com>
-Subject: [PATCH] power: supply: mt6359-fgadc: invert current_now polarity on MT6359
+Subject: [PATCH][ALREADY APPLIED IN 6.16.4 — DO NOT REAPPLY] power: supply: mt6359-fgadc: invert current_now polarity on MT6359
+
+STATUS (2026-12-28 live silicon verification):
+  - Charging  (online=1, Fast, V=4.341 V): current_now = +863037 uA (POSITIVE)
+  - Discharging (online=0, V=4.162 V):     current_now = -601807 uA (NEGATIVE)
+  The running 6.16.4 kernel already reports standard Linux polarity.
+  Do NOT reapply this patch or charging/discharging will invert again!
+
+Original note:
 
 On real xiaomi-begonia silicon (MT6359 PMIC + MT6360 charger), while
 mt6360-chg reports status=Charging and voltage rises to 4.20V+,

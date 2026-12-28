@@ -1,0 +1,33 @@
+#!/bin/sh
+# Initialize & FIFO-lock MT6785 VUL12 + MT6359 stereo dual microphones on boot.
+# Sequence verified on silicon:
+#   1. Ensure ADDA_AFE_ON=1 via a 1s dummy capture open while mic_en=1.
+#   2. Toggle mic_en 0 -> 1 while ADDA_AFE_ON=1 so MT6359 TX FIFO (0x23e8) and
+#      AP MTKAIF RX FIFO (0x0e40) lock deterministically (mon1 != 0).
+set -eu
+
+MOD_MIC=/sys/module/mt6785_afe_begonia_mic/parameters
+MOD_PMIC=/sys/module/mt6359_begonia/parameters
+
+if [ ! -e "$MOD_MIC/enable_hw" ]; then
+    modprobe mt6785_afe_begonia_mic enable_hw=1 ul_hpf=1
+fi
+if [ ! -e "$MOD_PMIC/mic_en" ]; then
+    modprobe mt6359_begonia hp_gain=6 mtkaif_phase=12 mic_gain_l=0 mic_gain_r=0
+fi
+
+# Apply verified params even if modules were already loaded with old defaults
+echo 1 > "$MOD_MIC/ul_hpf" 2>/dev/null || true
+echo 12 > "$MOD_PMIC/mtkaif_phase" 2>/dev/null || true
+echo 0 > "$MOD_PMIC/mic_gain_l" 2>/dev/null || true
+echo 0 > "$MOD_PMIC/mic_gain_r" 2>/dev/null || true
+
+# Step 1: warm-up open sets ADDA_AFE_ON=1
+echo 1 > "$MOD_PMIC/mic_en"
+arecord -q -D plughw:mt6785mic,0 -f S16_LE -r 48000 -c 2 -d 1 /dev/null 2>/dev/null || \
+    arecord -q -D plughw:1,0 -f S16_LE -r 48000 -c 2 -d 1 /dev/null 2>/dev/null || true
+
+# Step 2: toggle mic_en 0 -> 1 while ADDA_AFE_ON=1 to lock MTKAIF TX/RX FIFOs
+echo 0 > "$MOD_PMIC/mic_en"
+sleep 0.1
+echo 1 > "$MOD_PMIC/mic_en"

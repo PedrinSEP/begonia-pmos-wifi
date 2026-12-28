@@ -1,0 +1,12 @@
+[Unit]
+Description=Initialize and FIFO-lock MT6785/MT6359 stereo dual microphones (xiaomi-begonia)
+After=systemd-modules-load.service sound.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/begonia-mic-init
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
