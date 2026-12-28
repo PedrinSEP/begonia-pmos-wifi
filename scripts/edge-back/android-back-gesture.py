@@ -18,6 +18,10 @@ ACTIVATE_DX = 18.0
 COMMIT_DX = 145.0
 MAX_DX = 280.0
 
+# Logical size of the compact edge-pinned pill overlay
+BOX_W = 72
+BOX_H = 200
+
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
 ABS_MT_SLOT = 0x2f
 ABS_MT_POSITION_X = 0x35
@@ -27,10 +31,6 @@ BTN_TOUCH = 0x14a
 INPUT_EVENT_FMT = '<qqHHi'
 INPUT_EVENT_SZ = 24
 
-DIALOG_CLASSES = (
-    'xdg-desktop-portal', 'kdialog', 'zenity', 'filechooser', 'portal',
-    'org.gnome.nautilus', 'org.kde.kdialog'
-)
 DIALOG_CAPTION_HINTS = (
     'open file', 'abrir arquivo', 'choose', 'escolher', 'selecionar',
     'select file', 'save as', 'salvar como', 'flutter picker', 'picker',
@@ -68,6 +68,7 @@ class BackOverlay(Gtk.Application):
     def __init__(self):
         super().__init__(application_id='org.begonia.AndroidBackOverlay')
         self.side = None
+        self.applied_side = None
         self.y_frac = 0.5
         self.progress = 0.0
         self.committed = False
@@ -85,7 +86,6 @@ class BackOverlay(Gtk.Application):
     def choose_action(self):
         cls = self.active_cls.lower()
         cap = self.active_cap.lower()
-        # Any modal/dialog or file picker gets KEY_ESC (closes cleanly like Android Back!)
         if self.active_is_modal or self.active_is_dialog:
             return 'esc'
         if any(h in cls for h in ('xdg-desktop-portal', 'kdialog', 'zenity', 'filechooser', 'polkit')):
@@ -104,9 +104,35 @@ class BackOverlay(Gtk.Application):
                 self.active_is_modal = bool(is_mod)
             inv.return_value(None)
 
+    def get_monitor_height(self):
+        disp = Gdk.Display.get_default()
+        if disp is not None:
+            mons = disp.get_monitors()
+            if mons.get_n_items() > 0:
+                geo = mons.get_item(0).get_geometry()
+                if geo.height > 200:
+                    return float(geo.height)
+        # Fallback for 1080x2340 @ scale 2
+        return 1170.0
+
+    def apply_position(self, side, y_frac):
+        # Pin directly to the exact left or right physical edge of the screen
+        if side != self.applied_side:
+            if side == 'right':
+                Gtk4LayerShell.set_anchor(self.win, Gtk4LayerShell.Edge.LEFT, False)
+                Gtk4LayerShell.set_anchor(self.win, Gtk4LayerShell.Edge.RIGHT, True)
+            else:
+                Gtk4LayerShell.set_anchor(self.win, Gtk4LayerShell.Edge.RIGHT, False)
+                Gtk4LayerShell.set_anchor(self.win, Gtk4LayerShell.Edge.LEFT, True)
+            self.applied_side = side
+
+        mon_h = self.get_monitor_height()
+        cy = max(BOX_H * 0.5 + 32.0, min(mon_h - BOX_H * 0.5 - 24.0, y_frac * mon_h))
+        top_margin = int(round(cy - BOX_H * 0.5))
+        Gtk4LayerShell.set_margin(self.win, Gtk4LayerShell.Edge.TOP, top_margin)
+
     def do_activate(self):
         self.hold()
-        # Register org.begonia.BackContext on our already-owned session bus name
         conn = self.get_dbus_connection()
         if conn is not None:
             node = Gio.DBusNodeInfo.new_for_xml(BACK_CTX_XML)
@@ -116,6 +142,7 @@ class BackOverlay(Gtk.Application):
         self.win = Gtk.ApplicationWindow(application=self)
         self.win.set_decorated(False)
         self.win.set_resizable(False)
+        self.win.set_default_size(BOX_W, BOX_H)
 
         css = Gtk.CssProvider()
         css.load_from_data(b'window, drawingarea { background: transparent; }')
@@ -128,13 +155,13 @@ class BackOverlay(Gtk.Application):
         Gtk4LayerShell.set_namespace(self.win, 'begonia-back-gesture')
         Gtk4LayerShell.set_exclusive_zone(self.win, -1)
         Gtk4LayerShell.set_keyboard_mode(self.win, Gtk4LayerShell.KeyboardMode.NONE)
-        for edge in (Gtk4LayerShell.Edge.TOP, Gtk4LayerShell.Edge.BOTTOM,
-                     Gtk4LayerShell.Edge.LEFT, Gtk4LayerShell.Edge.RIGHT):
-            Gtk4LayerShell.set_anchor(self.win, edge, True)
+        Gtk4LayerShell.set_anchor(self.win, Gtk4LayerShell.Edge.TOP, True)
+        Gtk4LayerShell.set_anchor(self.win, Gtk4LayerShell.Edge.LEFT, True)
+        self.applied_side = 'left'
 
         self.area = Gtk.DrawingArea()
-        self.area.set_hexpand(True)
-        self.area.set_vexpand(True)
+        self.area.set_content_width(BOX_W)
+        self.area.set_content_height(BOX_H)
         self.area.set_draw_func(self.on_draw)
         self.win.set_child(self.area)
 
@@ -164,6 +191,8 @@ class BackOverlay(Gtk.Application):
             else:
                 self.alpha = min(1.0, self.alpha + 0.25)
                 done = False
+            side = self.side
+            y_frac = self.y_frac
             if done:
                 self.side = None
                 self.releasing = False
@@ -173,6 +202,9 @@ class BackOverlay(Gtk.Application):
                 self.win.set_visible(False)
                 self.tick_id = None
                 return False
+
+        if side:
+            self.apply_position(side, y_frac)
         if not self.win.get_visible():
             self.win.set_visible(True)
             self.on_realize(self.win)
@@ -182,7 +214,6 @@ class BackOverlay(Gtk.Application):
     def on_draw(self, area, cr, width, height):
         with self.lock:
             side = self.side
-            y_frac = self.y_frac
             p = self.progress
             committed = self.committed
             alpha = self.alpha
@@ -191,9 +222,9 @@ class BackOverlay(Gtk.Application):
             return
 
         e = 1.0 - (1.0 - p) ** 2.2
-        cy = max(110.0, min(height - 110.0, y_frac * height))
-        pill_h = 132.0 + 26.0 * e
-        pull_w = (44.0 if committed else 36.0) * e + 10.0 * p
+        cy = height * 0.5
+        pill_h = min(height - 12.0, 132.0 + 26.0 * e)
+        pull_w = min(width - 6.0, (44.0 if committed else 36.0) * e + 10.0 * p)
 
         cr.save()
         if side == 'right':

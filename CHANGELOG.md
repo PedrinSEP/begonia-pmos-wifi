@@ -5,6 +5,10 @@ All notable hardware-verified changes for **Redmi Note 8 Pro (`xiaomi-begonia`, 
 
 ## [2026-12-28] — Áudio Speaker, IR Blaster, MT6359 P2/RCV, Mobile UX & Docs Bilíngues
 
+### Corrigido / Fixed (4ª rodada — gesto voltar borda direita + KDE Connect mDNS)
+- **`scripts/edge-back/android-back-gesture.py`:** substituída a superfície fullscreen por uma janela compacta `72x200` ancorada diretamente na borda física `LEFT` ou `RIGHT` + `margin TOP` acompanhando exatamente a coordenada Y do dedo! Corrige tanto o deslocamento da borda direita quanto a altura fixa no topo.
+- **`configs/nftables/51_kdeconnect.nft`:** liberado também **mDNS (`udp dport 5353`)** e **`igmp`**. Note 8 Pro passou a descobrir o Galaxy S23 Ultra (`2aaf98eb58344710beb2ac3ade336503` em `192.168.3.104`) via Avahi!
+
 ### Adicionado / Added (3ª rodada — instalado no aparelho sem emitir som)
 - **KDE Connect `26.08.3`:** instalado e em execução (`kdeconnectd`, ID `f030cbe526e143b4a3c76477dcc46ab2`) com regra persistente de firewall em `configs/nftables/51_kdeconnect.nft` (TCP/UDP `1714-1764`).
 - **6 módulos instalados em `/lib/modules/6.16.4/extra/` e carregados sem erro:** `mt6785_afe_begonia_mic` (`card 1: mt6785mic` em `enable_hw=0` seguro), `mt6359-accdet`, `lvts_thermal`, `auxadc_thermal`, `ov8856` e `ov02a10`. `0` unidades falhando.
