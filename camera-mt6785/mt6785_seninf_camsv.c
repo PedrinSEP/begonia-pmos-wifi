@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Safe-probe Phase 1i driver for MT6785 SENINF + MIPI RX ANA + CAMSV1
+ * Safe-probe Phase 1j driver for MT6785 SENINF + MIPI RX ANA + CAMSV1
  * on Xiaomi Redmi Note 8 Pro (xiaomi-begonia, mainline 6.16.4).
  *
  * Strictly based on docs/CAMERA-BRINGUP-PHASE1.md:
@@ -18,6 +18,7 @@
 
 #include <linux/bits.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
@@ -70,15 +71,46 @@
 #define SENINF_TOP_MUX_CTRL_0_OFFSET	0x0010 /* verified: seninf.c */
 #define SENINF_TOP_MUX_CTRL_1_OFFSET	0x0014 /* verified: seninf.c */
 #define SENINF_CAM_MUX_CTRL1_OFFSET	0x0404 /* verified: seninf.c */
+#define SENINF_CAM_MUX_CTRL2_OFFSET	0x0408 /* verified: seninf.c */
+#define SENINF_INSTANCE_STRIDE		0x1000 /* verified: seninf.c (i=0..4) */
+#define SENINF_MAX_INSTANCES		5
 #define SENINF1_CTRL_OFFSET		0x0200 /* verified: seninf.c */
 #define SENINF1_CSI2_CTRL_OFFSET	0x0210 /* verified: seninf.c */
 #define SENINF1_CSI2_EN_OFFSET		0x0a00 /* verified: seninf.c */
+#define SENINF1_CSI2_IRQ_ST_OFFSET	0x0ac8 /* verified: seninf.c (W1C) */
 #define SENINF1_MUX_CTRL_0_OFFSET	0x0d00 /* verified: seninf.c */
+
+/*
+ * Phase 1j SENINF / CSI2 / MIPI_RX_ANA bitfields:
+ *   - Register offsets above are verified against stock begonia seninf.c.
+ *   - Bit masks marked with TODO: verify must be confirmed against live
+ *     register dumps or MT6785 HAL seninf_drv.cpp before production use.
+ */
+#define SENINF_CTRL_EN			BIT(0)
+#define SENINF_CSI2_CTRL_EN		BIT(0) /* TODO: verify */
+#define SENINF_CSI2_CTRL_SW_RST		BIT(1) /* TODO: verify */
+#define SENINF_CSI2_EN_LANE0		BIT(0) /* TODO: verify */
+#define SENINF_CSI2_EN_LANE1		BIT(1) /* TODO: verify */
+#define SENINF_CSI2_EN_LANE2		BIT(2) /* TODO: verify */
+#define SENINF_CSI2_EN_LANE3		BIT(3) /* TODO: verify */
+#define SENINF_CSI2_EN_2LANE_MASK	(SENINF_CSI2_EN_LANE0 | \
+					 SENINF_CSI2_EN_LANE1) /* TODO: verify */
+#define SENINF_CSI2_EN_4LANE_MASK	(SENINF_CSI2_EN_LANE0 | \
+					 SENINF_CSI2_EN_LANE1 | \
+					 SENINF_CSI2_EN_LANE2 | \
+					 SENINF_CSI2_EN_LANE3) /* TODO: verify */
+#define SENINF_CSI2_IRQ_CLEAR_ALL	0xffffffffU /* W1C */
+#define SENINF_MUX_CTRL_0_EN		BIT(0)
+#define SENINF_MUX_CTRL_0_SW_RST	BIT(1) /* TODO: verify */
+#define SENINF_TOP_MUX_NIBBLE_MASK	0xfU   /* TODO: verify */
+#define SENINF_CAM_MUX_NIBBLE_MASK	0xfU   /* TODO: verify */
 
 #define MIPI_RX_ANA_CSI0A_OFFSET	0x0000
 #define MIPI_RX_ANA_CSI0A_STAT_OFFSET	0x0004
 #define MIPI_RX_ANA_CSI1A_OFFSET	0x1000
 #define MIPI_RX_ANA_CSI2A_OFFSET	0x2000
+#define MIPI_RX_ANA_BG_CORE_EN		BIT(0) /* TODO: verify */
+#define MIPI_RX_ANA_BG_LPF_EN		BIT(1) /* TODO: verify */
 
 /*
  * CAMSV1 register offsets (base 0x1a050000 = CAMSV_0_BASE_HW in MT6785).
@@ -425,6 +457,151 @@ static int mt6785_cam_map_and_dump(struct mt6785_seninf_camsv *priv)
 		 readl(priv->camsv1_base + CAMSV_VF_CON));
 
 	return 0;
+}
+
+/* --- Phase 1j SENINF + MIPI_RX_ANA MMIO helpers (strictly guarded by enable_hw) --- */
+
+static u32 mt6785_seninf_inst_offset(const struct mt6785_csi2_cfg *cfg)
+{
+	unsigned int idx = cfg->seninf_idx > 0 ? cfg->seninf_idx - 1 : 0;
+
+	if (idx >= SENINF_MAX_INSTANCES)
+		idx = 0;
+
+	return idx * SENINF_INSTANCE_STRIDE;
+}
+
+static void mt6785_seninf_hw_enable(struct mt6785_seninf_camsv *priv)
+{
+	const struct mt6785_csi2_cfg *cfg = &priv->csi2_cfg;
+	u32 inst_off;
+	u32 lane_mask;
+	u32 top_mux_reg;
+	u32 top_mux_shift;
+	u32 cam_mux_reg;
+	u32 cam_mux_shift;
+	u32 seninf_src;
+	u32 val;
+
+	if (!enable_hw || !priv->seninf_base)
+		return;
+
+	inst_off = mt6785_seninf_inst_offset(cfg);
+	seninf_src = cfg->seninf_idx > 0 ? cfg->seninf_idx - 1 : 0;
+
+	/*
+	 * 1. Bring up MIPI_RX_ANA bandgap core + LPF before enabling CSI-2 RX.
+	 *    TODO: verify which CSIxA/B window (CSI0A vs CSI1A/2A) carries
+	 *    ov8856 after GPIO 94 (cam_mipi_switch_sel) on begonia hardware.
+	 */
+	if (priv->mipi_rx_base) {
+		val = readl(priv->mipi_rx_base + MIPI_RX_ANA_CSI0A_OFFSET);
+		val |= MIPI_RX_ANA_BG_CORE_EN; /* TODO: verify */
+		writel(val, priv->mipi_rx_base + MIPI_RX_ANA_CSI0A_OFFSET);
+		udelay(30);
+		val |= MIPI_RX_ANA_BG_LPF_EN; /* TODO: verify */
+		writel(val, priv->mipi_rx_base + MIPI_RX_ANA_CSI0A_OFFSET);
+	}
+
+	/* 2. Clear stale CSI-2 IRQ status (W1C at +0x0ac8) */
+	writel(SENINF_CSI2_IRQ_CLEAR_ALL,
+	       priv->seninf_base + inst_off + SENINF1_CSI2_IRQ_ST_OFFSET);
+
+	/* 3. Enable SENINF CSI-2 sub-block (+0x0210) and pulse SW reset */
+	val = readl(priv->seninf_base + inst_off + SENINF1_CSI2_CTRL_OFFSET);
+	val |= SENINF_CSI2_CTRL_EN; /* TODO: verify */
+	writel(val | SENINF_CSI2_CTRL_SW_RST, /* TODO: verify */
+	       priv->seninf_base + inst_off + SENINF1_CSI2_CTRL_OFFSET);
+	writel(val & ~SENINF_CSI2_CTRL_SW_RST, /* TODO: verify */
+	       priv->seninf_base + inst_off + SENINF1_CSI2_CTRL_OFFSET);
+
+	/* 4. Enable SENINF instance core (+0x0200) */
+	val = readl(priv->seninf_base + inst_off + SENINF1_CTRL_OFFSET);
+	writel(val | SENINF_CTRL_EN,
+	       priv->seninf_base + inst_off + SENINF1_CTRL_OFFSET);
+
+	/* 5. Enable CSI-2 data lanes (+0x0a00) */
+	lane_mask = (cfg->data_lanes == 2) ?
+		    SENINF_CSI2_EN_2LANE_MASK : SENINF_CSI2_EN_4LANE_MASK;
+	val = readl(priv->seninf_base + inst_off + SENINF1_CSI2_EN_OFFSET);
+	val &= ~SENINF_CSI2_EN_4LANE_MASK; /* TODO: verify */
+	val |= lane_mask; /* TODO: verify */
+	writel(val, priv->seninf_base + inst_off + SENINF1_CSI2_EN_OFFSET);
+
+	/*
+	 * 6. Route SENINFx -> MUXy via SENINF_TOP_MUX_CTRL_0/1 (+0x0010/+0x0014).
+	 *    TODO: verify nibble stride and exact source ID for ov8856 on MT6785.
+	 */
+	top_mux_reg = (cfg->mux_idx < 4) ?
+		      SENINF_TOP_MUX_CTRL_0_OFFSET :
+		      SENINF_TOP_MUX_CTRL_1_OFFSET;
+	top_mux_shift = (cfg->mux_idx % 4) * 4; /* TODO: verify */
+	val = readl(priv->seninf_base + top_mux_reg);
+	val &= ~(SENINF_TOP_MUX_NIBBLE_MASK << top_mux_shift); /* TODO: verify */
+	val |= (seninf_src & SENINF_TOP_MUX_NIBBLE_MASK) << top_mux_shift;
+	writel(val, priv->seninf_base + top_mux_reg);
+
+	/*
+	 * 7. Route MUXy -> CAMSV1 via SENINF_CAM_MUX_CTRL1/2 (+0x0404/+0x0408).
+	 *    TODO: verify CAMSV1 field index and mux value on MT6785.
+	 */
+	cam_mux_reg = (cfg->camsv_idx < 4) ?
+		      SENINF_CAM_MUX_CTRL1_OFFSET :
+		      SENINF_CAM_MUX_CTRL2_OFFSET;
+	cam_mux_shift = (cfg->camsv_idx % 4) * 4; /* TODO: verify */
+	val = readl(priv->seninf_base + cam_mux_reg);
+	val &= ~(SENINF_CAM_MUX_NIBBLE_MASK << cam_mux_shift); /* TODO: verify */
+	val |= (cfg->mux_idx & SENINF_CAM_MUX_NIBBLE_MASK) << cam_mux_shift;
+	writel(val, priv->seninf_base + cam_mux_reg);
+
+	/* 8. Pulse MUX SW reset and enable SENINFx_MUX_CTRL_0 (+0x0d00) */
+	val = readl(priv->seninf_base + inst_off + SENINF1_MUX_CTRL_0_OFFSET);
+	writel(val | SENINF_MUX_CTRL_0_SW_RST, /* TODO: verify */
+	       priv->seninf_base + inst_off + SENINF1_MUX_CTRL_0_OFFSET);
+	val = (val & ~SENINF_MUX_CTRL_0_SW_RST) | SENINF_MUX_CTRL_0_EN;
+	writel(val, priv->seninf_base + inst_off + SENINF1_MUX_CTRL_0_OFFSET);
+}
+
+static void mt6785_seninf_hw_disable(struct mt6785_seninf_camsv *priv)
+{
+	const struct mt6785_csi2_cfg *cfg = &priv->csi2_cfg;
+	u32 inst_off;
+	u32 val;
+
+	if (!enable_hw || !priv->seninf_base)
+		return;
+
+	inst_off = mt6785_seninf_inst_offset(cfg);
+
+	/* 1. Disable SENINF MUX (+0x0d00) */
+	val = readl(priv->seninf_base + inst_off + SENINF1_MUX_CTRL_0_OFFSET);
+	writel(val & ~SENINF_MUX_CTRL_0_EN,
+	       priv->seninf_base + inst_off + SENINF1_MUX_CTRL_0_OFFSET);
+
+	/* 2. Disable CSI-2 data lanes (+0x0a00) and clear pending W1C IRQs (+0x0ac8) */
+	val = readl(priv->seninf_base + inst_off + SENINF1_CSI2_EN_OFFSET);
+	writel(val & ~SENINF_CSI2_EN_4LANE_MASK, /* TODO: verify */
+	       priv->seninf_base + inst_off + SENINF1_CSI2_EN_OFFSET);
+	writel(SENINF_CSI2_IRQ_CLEAR_ALL,
+	       priv->seninf_base + inst_off + SENINF1_CSI2_IRQ_ST_OFFSET);
+
+	/* 3. Disable SENINF CSI-2 sub-block (+0x0210) and core (+0x0200) */
+	val = readl(priv->seninf_base + inst_off + SENINF1_CSI2_CTRL_OFFSET);
+	writel(val & ~SENINF_CSI2_CTRL_EN, /* TODO: verify */
+	       priv->seninf_base + inst_off + SENINF1_CSI2_CTRL_OFFSET);
+
+	val = readl(priv->seninf_base + inst_off + SENINF1_CTRL_OFFSET);
+	writel(val & ~SENINF_CTRL_EN,
+	       priv->seninf_base + inst_off + SENINF1_CTRL_OFFSET);
+
+	/* 4. Power down MIPI_RX_ANA bandgap LPF then core */
+	if (priv->mipi_rx_base) {
+		val = readl(priv->mipi_rx_base + MIPI_RX_ANA_CSI0A_OFFSET);
+		val &= ~MIPI_RX_ANA_BG_LPF_EN; /* TODO: verify */
+		writel(val, priv->mipi_rx_base + MIPI_RX_ANA_CSI0A_OFFSET);
+		val &= ~MIPI_RX_ANA_BG_CORE_EN; /* TODO: verify */
+		writel(val, priv->mipi_rx_base + MIPI_RX_ANA_CSI0A_OFFSET);
+	}
 }
 
 /* --- Phase 1i CAMSV1 MMIO helpers (strictly guarded by enable_hw) --- */
@@ -818,12 +995,14 @@ static int mt6785_vb2_start_streaming(struct vb2_queue *q, unsigned int count)
 	priv->streaming = true;
 	spin_unlock_irqrestore(&priv->buf_lock, flags);
 
-	if (enable_hw)
+	if (enable_hw) {
+		mt6785_seninf_hw_enable(priv);
 		mt6785_camsv1_hw_start(priv,
 				       first_buf ? first_buf->dma_addr : 0);
+	}
 
 	dev_info(priv->dev,
-		 "vb2_dma_contig start_streaming (Phase 1i, queued=%u, %ux%u, active_dma=%pad, irq=%d)\n",
+		 "vb2_dma_contig start_streaming (Phase 1j, queued=%u, %ux%u, active_dma=%pad, irq=%d)\n",
 		 count, priv->pix_fmt.width, priv->pix_fmt.height,
 		 first_buf ? &first_buf->dma_addr : NULL, priv->irq);
 	return 0;
@@ -838,14 +1017,16 @@ static void mt6785_vb2_stop_streaming(struct vb2_queue *q)
 	priv->streaming = false;
 	spin_unlock_irqrestore(&priv->buf_lock, flags);
 
-	if (enable_hw)
+	if (enable_hw) {
 		mt6785_camsv1_hw_stop(priv);
+		mt6785_seninf_hw_disable(priv);
+	}
 
 	if (priv->irq_requested && priv->irq > 0)
 		synchronize_irq(priv->irq);
 
 	mt6785_vb2_return_all_buffers(priv, VB2_BUF_STATE_ERROR);
-	dev_info(priv->dev, "vb2_dma_contig stop_streaming (Phase 1i)\n");
+	dev_info(priv->dev, "vb2_dma_contig stop_streaming (Phase 1j)\n");
 }
 
 static const struct vb2_ops mt6785_vb2_ops = {
@@ -926,7 +1107,7 @@ static int mt6785_vidioc_querycap(struct file *file, void *fh,
 	struct mt6785_seninf_camsv *priv = video_drvdata(file);
 
 	strscpy(cap->driver, MT6785_CAM_DRV_NAME, sizeof(cap->driver));
-	strscpy(cap->card, "MT6785 SENINF/CAMSV1 (Phase 1i)", sizeof(cap->card));
+	strscpy(cap->card, "MT6785 SENINF/CAMSV1 (Phase 1j)", sizeof(cap->card));
 	snprintf(cap->bus_info, sizeof(cap->bus_info), "platform:%s",
 		 dev_name(priv->dev));
 	return 0;
@@ -1057,7 +1238,7 @@ static int mt6785_cam_v4l2_register(struct mt6785_seninf_camsv *priv)
 	priv->vdev_registered = true;
 
 	dev_info(priv->dev,
-		 "registered V4L2 node /dev/%s (Phase 1i, vb2_dma_contig=%d, v4l2_async=%d)\n",
+		 "registered V4L2 node /dev/%s (Phase 1j, vb2_dma_contig=%d, v4l2_async=%d)\n",
 		 video_device_node_name(vdev),
 		 IS_ENABLED(CONFIG_VIDEOBUF2_DMA_CONTIG),
 		 IS_ENABLED(CONFIG_V4L2_ASYNC));
@@ -1178,7 +1359,7 @@ static int mt6785_seninf_camsv_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, priv);
 
-	dev_info(dev, "probe role=%s enable_hw=%d register_v4l2=%d (Phase 1i)\n",
+	dev_info(dev, "probe role=%s enable_hw=%d register_v4l2=%d (Phase 1j)\n",
 		 priv->role == MT6785_CAM_ROLE_CAMSV ? "camsv" : "seninf",
 		 enable_hw, register_v4l2);
 
@@ -1258,7 +1439,7 @@ static void mt6785_seninf_camsv_remove(struct platform_device *pdev)
 		mt6785_cam_power_off(priv);
 	}
 
-	dev_info(&pdev->dev, "removed MT6785 camera Phase 1i driver\n");
+	dev_info(&pdev->dev, "removed MT6785 camera Phase 1j driver\n");
 }
 
 static const struct of_device_id mt6785_seninf_camsv_of_match[] = {
@@ -1288,4 +1469,4 @@ module_platform_driver(mt6785_seninf_camsv_driver);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("begonia-pmos-wifi");
-MODULE_DESCRIPTION("MT6785 Camera Phase 1i driver (SENINF + MIPI RX + CAMSV1 MMIO start/stop + v4l2-async + vb2)");
+MODULE_DESCRIPTION("MT6785 Camera Phase 1j driver (SENINF/CSI2 + MIPI RX + CAMSV1 MMIO start/stop + v4l2-async + vb2)");

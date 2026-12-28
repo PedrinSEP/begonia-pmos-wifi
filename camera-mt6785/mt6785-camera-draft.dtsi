@@ -126,7 +126,7 @@
 	};
 };
 
-&soc {
+&{/soc} {
 	/*
 	 * Standalone reference for MIPI RX analog PHY windows:
 	 *   csi0a..2b: 0x11c80000..0x11c85fff (total 0xc000).
