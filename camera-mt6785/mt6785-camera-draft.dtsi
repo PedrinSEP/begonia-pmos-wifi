@@ -2,7 +2,7 @@
 /*
  * DRAFT REFERENCE ONLY — DO NOT APPLY TO boot.img / KERNEL DTB YET!
  *
- * MT6785 Camera Phase 1e Device Tree reference for Xiaomi Redmi Note 8 Pro
+ * MT6785 Camera Phase 1i Device Tree reference for Xiaomi Redmi Note 8 Pro
  * (xiaomi-begonia, mainline 6.16.4), derived from:
  *   - docs/CAMERA-BRINGUP-PHASE1.md
  *   - stock DTBO (fragments 24, 26, 52, 53)
@@ -13,9 +13,11 @@
  *                       -> camsv1 (0x1a050000, IRQ GIC_SPI 279, larb6 IMGO)
  *
  * Open items before applying to board DTS:
- *   1. Confirm subpmic_ldo@64 (or WL2866D @0x28) on i2c5 vs GPIO 123
- *      (cam2_pdn/vcama/vcamd); no WL2866D/subpmic_ldo driver exists in
- *      mainline 6.16.4 — use regulator-fixed for bench testing if needed.
+ *   1. Confirm camera AVDD/DVDD rail source on i2c5 vs GPIO 123
+ *      (cam2_pdn/vcama/vcamd): i2c5 @0x64 (subpmic_ldo@64) is the MT6360 LDO
+ *      sub-device under &mt6360_pmu (mt6360-regulator), NOT a WL2866D. If a
+ *      dedicated WL2866D/ET5907 camera LDO is populated, it sits at i2c5 @0x28
+ *      (verify via `i2cdetect -y -r 5`; use regulator-fixed for bench testing).
  *   2. Confirm GPIO 94 (cam_mipi_switch_sel) polarity for ov8856 routing.
  *   3. Confirm ov8856 D-PHY lane count (<1 2 3 4> vs <1 2>) and CMMCLK3 clock.
  *   4. Confirm whether camsv@1a050000 uses CLK_CAM_SV0 (6) or CLK_CAM_SV1 (7)
@@ -68,12 +70,14 @@
 
 /*
  * External camera LDOs for ov8856 AVDD (2.8V) and DVDD (1.2V):
- *   - Production target: &cam2_avdd_reg / &cam2_dvdd_reg backed by
- *     subpmic_ldo@64 (or WL2866D @0x28) on i2c5 + GPIO 123 (shared in stock
- *     DTBO between cam2_pdn, camera2_vcama, and camera2_vcamd).
- *   - Mainline 6.16.4 has NO driver for WL2866D / subpmic_ldo@64 yet
- *     (CONFIG_REGULATOR_FIXED_VOLTAGE=y is built-in).
- *   - Bench-test fallback (if rails are pre-enabled or GPIO-gated):
+ *   - NOTE: i2c5 @0x64 (`subpmic_ldo@64`, alongside @0x34 and @0x1a) is the
+ *     MT6360 LDO sub-device under &mt6360_pmu (`mt6360-regulator`), NOT a
+ *     WL2866D. Do NOT bind wl2866d_begonia to 0x64.
+ *   - If a standalone WL2866D/ET5907 is populated on i2c5, its 7-bit address
+ *     is 0x28 (confirm with `i2cdetect -y -r 5`). Otherwise, ov8856 rails are
+ *     driven by &mt6360_pmu LDOs and/or GPIO 123 (shared in stock DTBO between
+ *     cam2_pdn, camera2_vcama, and camera2_vcamd).
+ *   - Bench-test fallback (CONFIG_REGULATOR_FIXED_VOLTAGE=y is built-in):
  *
  *     cam2_avdd_reg: regulator-cam2-avdd {
  *         compatible = "regulator-fixed";
@@ -108,8 +112,8 @@
 
 		reset-gpios = <&pio 125 GPIO_ACTIVE_LOW>;
 		dovdd-supply = <&mt6359_vcamio_ldo_reg>; /* 1.8V (MT6359 PMIC) */
-		avdd-supply  = <&cam2_avdd_reg>;         /* 2.8V via subpmic_ldo@64 on i2c5 (or regulator-fixed) */
-		dvdd-supply  = <&cam2_dvdd_reg>;         /* 1.2V via subpmic_ldo@64 on i2c5 (or regulator-fixed) */
+		avdd-supply  = <&cam2_avdd_reg>;         /* 2.8V via &mt6360_pmu LDO / GPIO 123 (or wl2866d @0x28 / regulator-fixed) */
+		dvdd-supply  = <&cam2_dvdd_reg>;         /* 1.2V via &mt6360_pmu LDO / GPIO 123 (or wl2866d @0x28 / regulator-fixed) */
 
 		port {
 			ov8856_ep: endpoint {
