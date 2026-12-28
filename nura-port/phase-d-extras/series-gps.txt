@@ -1,0 +1,6 @@
+# Phase D — GPS / GNSS (GPL-2.0-only)
+# Source dir: ~/nura-xiaomi-begonia-study/sources/kernel/
+# Extmod target: gps (begonia-extmod-20261228/wifi/gps -> gps_drv.ko)
+# Userspace (MIT): sources/begonia-gps/ (mnld chroot is proprietary — local only, NEVER in git)
+0070-arm64-dts-mediatek-begonia-GPS-LNA-pin-states.patch
+0072-arm64-dts-mediatek-begonia-drop-slew-rate-from-the-G.patch

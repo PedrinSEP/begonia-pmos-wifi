@@ -1,0 +1,12 @@
+# Phase D — FM Radio & BT HFP/SCO (GPL-2.0-only)
+# Source dir: ~/nura-xiaomi-begonia-study/sources/kernel/
+# Extmod target: fm (begonia-extmod-20261228/wifi/fmradio -> fmradio_drv.ko)
+# Userspace (MIT): sources/begonia-wifi/ (fm_tool, bt_bridge, sco_bridge, cvsd, fmapp)
+#
+# ASoC DEPENDENCY WARNING:
+# Patches 0054 and 0130 modify sound/soc/mediatek/mt6785/mt6785-mt6359.c.
+# Do NOT apply until the base ASoC machine driver stack from Phases A/B/C
+# (0038, 0040, 0043, 0063 + mtk-btcvsd-snd + ALSA UCM2 in begonia-audio) is in place.
+0054-ASoC-mediatek-mt6785-mt6359-Add-the-CONNSYS-I2S-back.patch
+0129-arm64-dts-mediatek-mt6785-xiaomi-begonia-BT-SCO-thro.patch
+0130-ASoC-mediatek-mt6785-mt6359-BTCVSD-front-end.patch

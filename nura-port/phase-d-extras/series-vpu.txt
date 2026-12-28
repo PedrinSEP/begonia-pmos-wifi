@@ -1,0 +1,5 @@
+# Phase D — NPU (APU 2.0 / VPU) (GPL-2.0-only)
+# Source dir: ~/nura-xiaomi-begonia-study/sources/kernel/
+# Extmod target: vpu (begonia-extmod-20261228/vpu -> mt6785_vpu.ko)
+# Userspace (MIT): sources/begonia-vpu/driver/ (vpuctl.c + 90-begonia-vpu.rules)
+0119-arm64-dts-mediatek-mt6785-VPU-node-begonia-VPU-suppl.patch

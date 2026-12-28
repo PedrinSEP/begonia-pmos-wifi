@@ -1,0 +1,27 @@
+# Nura Phase A (Deep Sleep + Power + USB Suspend) - Kernel 6.16.4
+# Credit: Kreata Media (https://github.com/darkonline/nura-xiaomi-begonia)
+# License: GPL-2.0-only
+#
+# Note: If you #include mt6785-cpuidle-cpu-off.dtsi in mt6785-xiaomi-begonia.dts,
+# skip 0023-arm64-dts-mediatek-mt6785-Add-CPU-idle-state.patch to avoid duplicate nodes.
+
+patches/0022-rtc-mt6397-Add-MT6359-power-off-via-PWRHOLD.patch
+patches/0023-arm64-dts-mediatek-mt6785-Add-CPU-idle-state.patch
+patches/0024-rtc-mt6397-Set-MediaTek-LK-reboot-mode-flags-on-MT63.patch
+patches/0034-watchdog-mtk_wdt-Ping-within-the-bark-window-and-sto.patch
+patches/0055-arm64-dts-mediatek-mt6785-Add-the-subsys-clocks-of-t.patch
+patches/0056-clk-mediatek-mt6785-infra-Keep-the-DVFSRC-gate-on.patch
+patches/0057-soc-mediatek-Add-MT6785-system-suspend-through-the-S.patch
+patches/0058-pmdomain-mediatek-mt6785-Keep-CONN-and-MD-on-for-wak.patch
+patches/0060-usb-mtu3-Stop-the-device-controller-without-a-cable.patch
+patches/0061-usb-mtu3-Set-the-device-IP-up-again-after-a-system-s.patch
+patches/0062-usb-mtu3-Report-the-disconnect-when-the-cable-goes.patch
+patches/0065-usb-mtu3-Stop-the-device-controller-for-a-system-sus.patch
+patches/0066-arm64-dts-mediatek-begonia-Cap-the-GPU-at-806-MHz.patch
+patches/0068-leds-core-make-the-brightness-workqueue-freezable.patch
+patches/0069-power-supply-mt6360-turn-the-BC1.2-detector-off-when.patch
+patches/0103-usb-mtu3-Set-the-IP-up-again-whenever-it-lost-power.patch
+patches/0104-usb-xhci-mtk-Reinitialise-the-xHC-after-a-power-loss.patch
+patches/0105-usb-mtu3-Let-the-host-devices-go-before-giving-the-p.patch
+patches/0133-soc-mediatek-mt6785-spm-suspend-log-the-PCM-watchdog.patch
+patches/0136-thermal-drivers-mediatek-lvts-re-initialize-the-controllers-on-resume.patch

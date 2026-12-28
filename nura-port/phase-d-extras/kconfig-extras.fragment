@@ -1,0 +1,47 @@
+# Nura Phase D — Kernel Kconfig Fragment (xiaomi-begonia, kernel 6.16.4)
+# Source reference: ~/nura-xiaomi-begonia-study/sources/kernel/config-postmarketos-mediatek-mt6785.aarch64
+# License: GPL-2.0-only (Linux kernel configuration)
+#
+# Apply AFTER Phases A/B/C base config and relevant series-*.txt patches!
+
+# --- 1. Modem 4G LTE (CCCI / WWAN) ---
+CONFIG_WWAN=m
+CONFIG_WWAN_DEBUGFS=y
+
+# --- 2. GPS / GNSS ---
+CONFIG_GNSS=m
+
+# --- 3. Fast Charging 18W (SMB1351 + MT6360 + MT6359 LBAT Throttle) ---
+# Added by 0107 and 0132:
+CONFIG_CHARGER_MT6360=y
+CONFIG_CHARGER_SMB1351=m
+CONFIG_MT6359_LBAT_THROTTLE=y
+
+# WARNING (Fuel Gauge conflict with our 0021 / mt6359-fgadc):
+# Nura's 0109/0111/0123/0131 expect Nura's downstream mtk_battery driver
+# (CONFIG_BATTERY_MT6359=m), NOT mainline/custom CONFIG_BATTERY_MT6359_FGADC.
+# Do NOT enable both simultaneously. Uncomment the two lines below ONLY if you
+# migrate away from mt6359-fgadc to the full Nura mtk_battery stack:
+# CONFIG_BATTERY_MT6359=m
+# # CONFIG_BATTERY_MT6359_FGADC is not set
+
+# --- 4. HW Video Decode (VCODEC / VCU / V4L2 M2M) ---
+CONFIG_VIDEOBUF2_CORE=m
+CONFIG_VIDEOBUF2_V4L2=m
+CONFIG_VIDEOBUF2_MEMOPS=m
+CONFIG_VIDEOBUF2_DMA_CONTIG=m
+CONFIG_VIDEOBUF2_VMALLOC=m
+
+# --- 5. NPU (APU 2.0 / VPU) ---
+# Out-of-tree extmod/vpu (mt6785_vpu.ko) has no extra in-tree Kconfig symbol;
+# requires DTS patch 0119 (regulators/power-domains already in base config).
+
+# --- 6. FM Radio / BT HFP (ASoC dependency!) ---
+# Requires base ASoC machine driver from Phases A/B/C before applying 0054/0130:
+CONFIG_SND_SOC_MT6785=m
+CONFIG_SND_SOC_MT6359=m
+CONFIG_SND_SOC_MT6359_ACCDET=m
+CONFIG_SND_SOC_MT6785_MT6359=m
+CONFIG_RFKILL=m
+CONFIG_RFKILL_INPUT=y
+CONFIG_RFKILL_LEDS=y

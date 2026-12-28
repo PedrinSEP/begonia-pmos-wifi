@@ -1,0 +1,43 @@
+# Nura Phase B (5 Cameras + MT6785 SENINF/CAMSV + DW9800 AF) — Kernel 6.16.4
+# Upstream source: Kreata Media (https://github.com/darkonline/nura-xiaomi-begonia)
+# License: GPL-2.0-only / GPL-2.0 (original headers & attribution preserved)
+#
+# NOTE on mixed DTS+C patches:
+#   - 0080 and 0134 touch arch/arm64/boot/dts/mediatek/mt6785-xiaomi-begonia.dts
+#     in addition to C driver code. When using mt6785-xiaomi-begonia-cameras.dtsi
+#     instead of Nura's monolithic DTS patch series, apply ONLY the drivers/ hunk
+#     of 0080 and 0134 (e.g. `git apply --include='drivers/*' <patch>`), because
+#     their DTS changes (I2C7 reg/secure-id and OV8856 644 MHz link-frequency)
+#     are already consolidated in mt6785-xiaomi-begonia-cameras.dtsi.
+#
+# Intentionally excluded (unrelated subsystems):
+#   - 0072 (GPS LNA slew-rate)
+#   - 0078 (ASoC MT6785 DL1->I2S3 audio)
+#   - 0094 (ASoC MT6785 32-bit memif audio)
+
+patches/0073-i2c-mt65xx-support-the-AP-channel-of-a-multi-channel.patch
+patches/0075-media-i2c-ov8856-24-MHz-clock-mode-rotation-and-orie.patch
+patches/0076-media-mediatek-add-MT6785-SENINF-CAMSV-raw-capture-d.patch
+patches/0080-i2c-mt65xx-restore-a-multi-channel-controller-after-.patch
+patches/0081-media-i2c-add-Samsung-S5K3T1-sensor-driver.patch
+patches/0082-media-mediatek-camsv-two-sensors-behind-the-MIPI-swi.patch
+patches/0084-media-i2c-add-GalaxyCore-GC2375-sensor-driver.patch
+patches/0085-media-mediatek-camsv-support-CSI-port-1B-one-or-two-.patch
+patches/0088-media-i2c-add-Samsung-S5KGW1-sensor-driver.patch
+patches/0089-media-mediatek-camsv-CSI-port-0-with-C-PHY-two-pixel.patch
+patches/0091-media-i2c-dw9719-support-the-DW9800-and-device-tree-.patch
+patches/0093-media-i2c-s5kgw1-power-the-focus-lens-with-the-senso.patch
+patches/0095-media-i2c-dw9719-move-the-lens-at-a-limited-speed.patch
+patches/0096-media-mediatek-camsv-support-CSI-port-1A.patch
+patches/0097-media-i2c-add-GalaxyCore-GC5035-sensor-driver.patch
+patches/0099-media-i2c-dw9719-rest-the-DW9800-lens-at-code-512.patch
+patches/0114-media-mediatek-camsv-offer-16-bit-output-only-at-one.patch
+patches/0116-media-mediatek-camsv-optional-second-CAMSV-block-wit.patch
+patches/0118-media-mediatek-camsv-list-the-16-bit-formats-wheneve.patch
+patches/0124-media-i2c-dw9719-one-motor-step-per-ringing-control-.patch
+patches/0125-media-mediatek-camsv-packed-10-bit-output-MTISP-form.patch
+patches/0126-media-mediatek-camsv-cacheable-buffers-64-byte-strid.patch
+patches/0127-media-mediatek-camsv-4640x3472-frames-error-storm-gu.patch
+patches/0128-media-i2c-s5kgw1-4640x3472-mode-vendor-preview-2x2-b.patch
+patches/0134-media-i2c-ov8856-full-resolution-3264x2448-at-24-MHz.patch
+patches/0135-media-i2c-ov8856-keep-the-active-Bayer-order.patch

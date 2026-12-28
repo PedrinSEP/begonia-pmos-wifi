@@ -1,0 +1,9 @@
+# Phase D — Modem 4G LTE + SMS + Data (GPL-2.0-only)
+# Source dir: ~/nura-xiaomi-begonia-study/sources/kernel/
+# Extmod target: ccci (begonia-extmod-20261228/ccci)
+# Userspace (MIT): sources/begonia-modem/
+# Package (GPL-2.0-or-later): sources/packages/modemmanager/
+0048-arm64-dts-mediatek-mt6785-xiaomi-begonia-Describe-th.patch
+0049-soc-mediatek-pwrap-MT6785-Turn-the-CRC-check-off-aft.patch
+0050-arm64-dts-mediatek-mt6785-xiaomi-begonia-Keep-the-mo.patch
+0051-arm64-dts-mediatek-mt6785-xiaomi-begonia-Add-DPMAIF-.patch

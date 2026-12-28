@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Consolidated 5-Camera + SENINF/CAMSV0+1 + DW9800 AF Device Tree snippet
+ * for Xiaomi Redmi Note 8 Pro (xiaomi-begonia, MT6785).
+ *
+ * Synthesized from Kreata Media's Nura kernel patch series
+ * (https://github.com/darkonline/nura-xiaomi-begonia):
+ *   - 0071, 0074, 0077, 0080 (I2C7 AP channel + ATF secure-id),
+ *   - 0083 (S5K3T1 front), 0086 (GC2375 macro), 0087, 0090 (S5KGW1 main),
+ *   - 0092 (DW9800 VCM), 0098 (GC5035 depth), 0117 (CAMSV1),
+ *   - 0134 (OV8856 644 MHz full-res link-frequency).
+ *
+ * Completely disjoint from begonia-pmos-wifi local DTSIs:
+ *   - 0019 (audio/i2c6, VAUD18, GPIOs 24, 45, 46, 67-71, 189-194)
+ *   - 0020 (ir-tx/pwm0, GPIO 26)
+ *   - 0022 (efuse/lvts thermal)
+ *
+ * Resources used here:
+ *   - SoC node: &soc -> camsv@1a050000 (CAMSV0 + CAMSV1)
+ *   - Buses: &i2c2 (S5KGW1 @ 0x2d, DW9800 @ 0x0c),
+ *            &i2c4 (S5K3T1 @ 0x2d, GC2375 @ 0x17),
+ *            &i2c7 (OV8856 @ 0x10, GC5035 @ 0x37)
+ *   - PMIC rails: &mt6359_vcamio_ldo_reg (1.8 V), &mt6359_va09_ldo_reg (0.9 V)
+ *   - GPIOs: 93, 94, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124,
+ *            125, 195, 196, 197, 198, 199
+ */
+
+#include <dt-bindings/clock/mediatek,mt6785-clk.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/memory/mt6785-larb-port.h>
+#include <dt-bindings/pinctrl/mt6785-pinfunc.h>
+#include <dt-bindings/power/mt6785-power.h>
+
+&{/soc} {
+	camsv: camsv@1a050000 {
+		compatible = "mediatek,mt6785-camsv";
+		reg = <0 0x1a040000 0 0xa000>,
+		      <0 0x11c80000 0 0xc000>,
+		      <0 0x1a050000 0 0x1000>,
+		      <0 0x1a051000 0 0x1000>;
+		reg-names = "seninf", "mipi-rx", "camsv", "camsv1";
+		interrupts = <GIC_SPI 279 IRQ_TYPE_LEVEL_LOW>,
+			     <GIC_SPI 280 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&camsys CLK_CAM_LARB7>, <&camsys CLK_CAM_GALS>,
+			 <&camsys CLK_CAM_MAIN>, <&camsys CLK_CAM_TG>,
+			 <&camsys CLK_CAM_SENINF>, <&camsys CLK_CAM_SV0>,
+			 <&camsys CLK_CAM_SV1>, <&topckgen CLK_TOP_SENINF0>,
+			 <&topckgen CLK_TOP_SENINF1>, <&topckgen CLK_TOP_SENINF2>,
+			 <&apmixedsys CLK_APMIXED_MIPIC0>,
+			 <&apmixedsys CLK_APMIXED_MIPIC1>;
+		iommus = <&iommu M4U_PORT_CAM_SOCO>, <&iommu M4U_PORT_CAM_SOC1>,
+			 <&iommu M4U_PORT_CAM_SOC2>;
+		power-domains = <&spm MT6785_POWER_DOMAIN_CAM>;
+		status = "disabled";
+	};
+};
+
+&{/} {
+	/*
+	 * Ultra-wide OV8856 (stock "main3", cam4) and macro GC2375 (stock "sub2", cam3):
+	 * AVDD 2.8 V and DVDD 1.2 V come from discrete LDOs sharing enable GPIO195.
+	 */
+	cam4_avdd: regulator-cam4-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "cam4_avdd";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&pio 195 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	cam4_dvdd: regulator-cam4-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "cam4_dvdd";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		gpio = <&pio 195 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	/* Main camera S5KGW1 (stock "main", cam0): AVDD/DVDD LDOs share GPIO114 */
+	cam0_avdd: regulator-cam0-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "cam0_avdd";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&pio 114 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		/*
+		 * Ensures VCAMIO (I2C pull-ups + sensor DOVDD) comes up before
+		 * the 2.8 V rail shared with the DW9800 focus motor.
+		 */
+		vin-supply = <&mt6359_vcamio_ldo_reg>;
+	};
+
+	cam0_dvdd: regulator-cam0-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "cam0_dvdd";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		gpio = <&pio 114 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	/*
+	 * Main camera focus motor (DW9800): GPIO93 (stock "cam0 PDN") switches
+	 * VCM power derived from the module's 2.8 V AVDD rail.
+	 */
+	cam0_vcm: regulator-cam0-vcm {
+		compatible = "regulator-fixed";
+		regulator-name = "cam0_vcm";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&pio 93 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+		vin-supply = <&cam0_avdd>;
+	};
+
+	/* Front camera S5K3T1 (stock "sub", cam1) + depth GC5035 AVDD: GPIO123 / GPIO122 */
+	cam1_avdd: regulator-cam1-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "cam1_avdd";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&pio 123 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	cam1_dvdd: regulator-cam1-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "cam1_dvdd";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		gpio = <&pio 122 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+};
+
+&mt6359_vcamio_ldo_reg {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+};
+
+/*
+ * Main camera bus: stock "camera_main" on I2C2, two-channel controller
+ * (AP channel at +0x100, ATF secure-id 2); GPIO112/113 left in SCL2/SDA2 mode
+ * by the boot loader.
+ */
+&i2c2 {
+	reg = <0 0x11009000 0 0x1000>, <0 0x11000180 0 0x180>;
+	mediatek,multi-channel;
+	mediatek,secure-id = <2>;
+	clock-frequency = <400000>;
+	status = "okay";
+
+	/* Main camera focus motor: Dongwoon DW9800 (vendor DW9800VAF) */
+	main_vcm: lens@c {
+		compatible = "dongwoon,dw9800";
+		reg = <0x0c>;
+		vdd-supply = <&cam0_vcm>;
+		/* powered with the S5KGW1 (runtime PM link), not by opening it */
+		power-with-sensor;
+	};
+
+	/* Main camera S5KGW1 (64 MP, OFilm module, CSI port 0 C-PHY 3 trios) */
+	s5kgw1: camera@2d {
+		compatible = "samsung,s5kgw1";
+		reg = <0x2d>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam0_pins>;
+		clocks = <&topckgen CLK_TOP_CAMTG1>;
+		clock-names = "xvclk";
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG1>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		reset-gpios = <&pio 118 GPIO_ACTIVE_LOW>;
+		orientation = <1>;
+		rotation = <270>;
+		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
+		avdd-supply = <&cam0_avdd>;
+		dvdd-supply = <&cam0_dvdd>;
+		lens-focus = <&main_vcm>;
+
+		port {
+			s5kgw1_ep: endpoint {
+				bus-type = <1>;		/* MEDIA_BUS_TYPE_CSI2_CPHY */
+				data-lanes = <1 2 3>;
+				link-frequencies = /bits/ 64 <1057000000>;
+				remote-endpoint = <&camsv_main_ep>;
+			};
+		};
+	};
+};
+
+/*
+ * Front + macro camera bus: stock "camera_sub" on I2C4, two-channel controller
+ * (AP channel at +0x100, ATF secure-id 4).
+ */
+&i2c4 {
+	reg = <0 0x11011000 0 0x1000>, <0 0x11000380 0 0x180>;
+	mediatek,multi-channel;
+	mediatek,secure-id = <4>;
+	clock-frequency = <400000>;
+	status = "okay";
+
+	/* Front camera S5K3T1 (20 MP, CSI port 2 via MIPI switch low) */
+	s5k3t1: camera@2d {
+		compatible = "samsung,s5k3t1";
+		reg = <0x2d>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam1_pins>;
+		clocks = <&topckgen CLK_TOP_CAMTG3>;
+		clock-names = "xvclk";
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG3>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		reset-gpios = <&pio 124 GPIO_ACTIVE_LOW>;
+		orientation = <0>;
+		rotation = <270>;
+		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
+		avdd-supply = <&cam1_avdd>;
+		dvdd-supply = <&cam1_dvdd>;
+
+		port {
+			s5k3t1_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <267000000>;
+				remote-endpoint = <&camsv_front_ep>;
+			};
+		};
+	};
+
+	/* Macro camera GC2375 (2 MP, stock "sub2", CSI port 1B 1-lane) */
+	gc2375: camera@17 {
+		compatible = "galaxycore,gc2375";
+		reg = <0x17>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam3_pins>;
+		clocks = <&topckgen CLK_TOP_CAMTG2>;
+		clock-names = "xvclk";
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG2>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		powerdown-gpios = <&pio 119 GPIO_ACTIVE_HIGH>;
+		orientation = <1>;
+		rotation = <270>;
+		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
+		avdd-supply = <&cam4_avdd>;
+
+		port {
+			gc2375_ep: endpoint {
+				data-lanes = <1>;
+				link-frequencies = /bits/ 64 <312000000>;
+				remote-endpoint = <&camsv_macro_ep>;
+			};
+		};
+	};
+};
+
+/*
+ * Ultra-wide + depth camera bus: stock "camera_main_two" on I2C7, two-channel
+ * controller shared with camera CCU (AP channel at +0x100, ATF secure-id 7).
+ */
+&i2c7 {
+	reg = <0 0x1101a000 0 0x1000>, <0 0x11000680 0 0x100>;
+	mediatek,multi-channel;
+	mediatek,secure-id = <7>;
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c7_pins>;
+	status = "okay";
+
+	/* Ultra-wide camera OV8856 (8 MP, stock "main3", CSI port 2 via MIPI switch high) */
+	ov8856: camera@10 {
+		compatible = "ovti,ov8856";
+		reg = <0x10>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam4_pins>;
+		clocks = <&topckgen CLK_TOP_CAMTG5>;
+		clock-names = "xvclk";
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG5>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		clock-frequency = <24000000>;
+		reset-gpios = <&pio 197 GPIO_ACTIVE_LOW>;
+		orientation = <1>;
+		rotation = <270>;
+		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
+		avdd-supply = <&cam4_avdd>;
+		dvdd-supply = <&cam4_dvdd>;
+
+		port {
+			ov8856_ep: endpoint {
+				data-lanes = <1 2>;
+				/* 644 MHz (3264x2448 full-res) + 360 MHz (1632x1224) from patch 0134 */
+				link-frequencies = /bits/ 64 <644000000 360000000>;
+				remote-endpoint = <&camsv_ep>;
+			};
+		};
+	};
+
+	/* Depth camera GC5035 (stock "main2", CSI port 1A 1-lane, 26 MHz MCLK3) */
+	gc5035: camera@37 {
+		compatible = "galaxycore,gc5035";
+		reg = <0x37>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam2_pins>;
+		clocks = <&topckgen CLK_TOP_CAMTG4>;
+		clock-names = "xvclk";
+		clock-frequency = <26000000>;
+		reset-gpios = <&pio 125 GPIO_ACTIVE_LOW>;
+		orientation = <1>;
+		rotation = <270>;
+		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
+		avdd-supply = <&cam1_avdd>;
+
+		port {
+			gc5035_ep: endpoint {
+				data-lanes = <1>;
+				link-frequencies = /bits/ 64 <468000000>;
+				remote-endpoint = <&camsv_depth_ep>;
+			};
+		};
+	};
+};
+
+/*
+ * SENINF + CAMSV0/CAMSV1 routing for all 5 sensors:
+ *   - endpoint@0: OV8856  (CSI port 2, MIPI switch GPIO94 high, 2-lane D-PHY)
+ *   - endpoint@1: S5K3T1  (CSI port 2, MIPI switch GPIO94 low,  4-lane D-PHY)
+ *   - endpoint@2: GC2375  (CSI port 1B, 1-lane D-PHY)
+ *   - endpoint@3: S5KGW1  (CSI port 0,  3-trio C-PHY)
+ *   - endpoint@4: GC5035  (CSI port 1A, 1-lane D-PHY, CAMSV0 or CAMSV1)
+ */
+&camsv {
+	va09-supply = <&mt6359_va09_ldo_reg>;
+	mipi-switch-gpios = <&pio 94 GPIO_ACTIVE_HIGH>;
+	status = "okay";
+
+	port {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* MIPI switch (GPIO94) high: ultra-wide OV8856 */
+		camsv_ep: endpoint@0 {
+			reg = <0>;
+			data-lanes = <1 2>;
+			mediatek,mipi-switch-sel = <1>;
+			remote-endpoint = <&ov8856_ep>;
+		};
+
+		/* MIPI switch (GPIO94) low: front S5K3T1 */
+		camsv_front_ep: endpoint@1 {
+			reg = <1>;
+			data-lanes = <1 2 3 4>;
+			mediatek,mipi-switch-sel = <0>;
+			remote-endpoint = <&s5k3t1_ep>;
+		};
+
+		/* macro GC2375: CSI port 1B (stock sub2), one lane */
+		camsv_macro_ep: endpoint@2 {
+			reg = <2>;
+			data-lanes = <1>;
+			mediatek,csi-port = <6>;
+			remote-endpoint = <&gc2375_ep>;
+		};
+
+		/* main S5KGW1: CSI port 0 (stock main), three C-PHY trios */
+		camsv_main_ep: endpoint@3 {
+			reg = <3>;
+			bus-type = <1>;		/* MEDIA_BUS_TYPE_CSI2_CPHY */
+			data-lanes = <1 2 3>;
+			mediatek,csi-port = <0>;
+			remote-endpoint = <&s5kgw1_ep>;
+		};
+
+		/* depth GC5035: CSI port 1A (stock main2, SENINF3), one lane */
+		camsv_depth_ep: endpoint@4 {
+			reg = <4>;
+			data-lanes = <1>;
+			mediatek,csi-port = <5>;
+			/* CAMSV0, or CAMSV1 next to the main camera (camsv1=1) */
+			mediatek,camsv-mask = <3>;
+			remote-endpoint = <&gc5035_ep>;
+		};
+	};
+};
+
+&pio {
+	i2c7_pins: i2c7-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO198__FUNC_SCL7>,
+				 <PINMUX_GPIO199__FUNC_SDA7>;
+			bias-pull-up;
+		};
+	};
+
+	/* main S5KGW1: MCLK0 on GPIO116 (stock cam0_mclk_4mA) */
+	cam0_pins: cam0-pins {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO116__FUNC_CMMCLK0>;
+			drive-strength = <4>;
+		};
+	};
+
+	/* front S5K3T1: MCLK2 on GPIO120 (stock cam1_mclk) */
+	cam1_pins: cam1-pins {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO120__FUNC_CMMCLK2>;
+			drive-strength = <4>;
+		};
+	};
+
+	/* depth GC5035: MCLK3 on GPIO121 (stock cam2_mclk) */
+	cam2_pins: cam2-pins {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO121__FUNC_CMMCLK3>;
+			drive-strength = <4>;
+		};
+	};
+
+	/* macro GC2375: MCLK1 on GPIO117 (stock cam3_mclk) */
+	cam3_pins: cam3-pins {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO117__FUNC_CMMCLK1>;
+			drive-strength = <4>;
+		};
+	};
+
+	/* ultra-wide OV8856: MCLK4 on GPIO196 (stock cam4_mclk_4mA), PDN GPIO115 held high */
+	cam4_pins: cam4-pins {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO196__FUNC_CMMCLK4>;
+			drive-strength = <4>;
+		};
+		pins-pdn {
+			pinmux = <PINMUX_GPIO115__FUNC_GPIO115>;
+			output-high;
+		};
+	};
+};

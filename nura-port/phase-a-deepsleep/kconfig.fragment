@@ -1,0 +1,43 @@
+# Nura Phase A (Deep Sleep + Power + USB Suspend) Kconfig fragment
+# Target: xiaomi-begonia (MT6785 / Helio G90T), Linux 6.16.4
+# Credit: Kreata Media (darkonline/nura-xiaomi-begonia)
+# License: GPL-2.0-only
+
+# Core Suspend-to-RAM & MT6785 SPM Suspend (0057, 0133)
+CONFIG_SUSPEND=y
+CONFIG_SUSPEND_FREEZER=y
+CONFIG_PM_SLEEP=y
+CONFIG_PM_SLEEP_SMP=y
+CONFIG_PM_DEBUG=y
+CONFIG_PM_SLEEP_DEBUG=y
+CONFIG_ARM_PSCI_FW=y
+CONFIG_MTK_MT6785_SPM_SUSPEND=y
+
+# MediaTek Power Domains & Subsys Clocks (0055, 0056, 0058)
+CONFIG_MTK_SCPSYS=y
+CONFIG_MTK_SCPSYS_PM_DOMAINS=y
+
+# PSCI CPUIdle (0023 / mt6785-cpuidle-cpu-off.dtsi)
+CONFIG_CPU_IDLE=y
+CONFIG_CPU_IDLE_MULTIPLE_DRIVERS=y
+CONFIG_CPU_IDLE_GOV_MENU=y
+CONFIG_ARM_PSCI_CPUIDLE=y
+CONFIG_ARM_PSCI_CPUIDLE_DOMAIN=y
+
+# PMIC RTC Power-Off (PWRHOLD) & LK Reboot-Mode (0022, 0024)
+CONFIG_RTC_DRV_MT6397=m
+
+# MediaTek Watchdog suspend/bark fix (0034)
+CONFIG_MEDIATEK_WATCHDOG=y
+
+# LEDs freezable workqueue & MT6360 BC1.2 suspend fix (0068, 0069)
+CONFIG_LEDS_CLASS=y
+CONFIG_CHARGER_MT6360=y
+
+# USB MTU3 Dual-Role & xHCI-MTK suspend/power-loss recovery (0060-0065, 0103-0105)
+CONFIG_USB_MTU3=y
+CONFIG_USB_MTU3_DUAL_ROLE=y
+CONFIG_USB_XHCI_MTK=y
+
+# LVTS Thermal controller resume re-init (0136)
+CONFIG_MTK_LVTS_THERMAL=m

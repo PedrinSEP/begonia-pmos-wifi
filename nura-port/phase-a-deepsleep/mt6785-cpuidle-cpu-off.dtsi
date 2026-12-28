@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Standalone rebased DTSI snippet for MT6785 CPU power-down PSCI idle state
+ * (cpu-off on cpu0..cpu7), adapted from Kreata Media
+ * (darkonline/nura-xiaomi-begonia) patch:
+ *   0023-arm64-dts-mediatek-mt6785-Add-CPU-idle-state.patch
+ *
+ * Designed to be #included in mt6785-xiaomi-begonia.dts alongside:
+ *   - 0019-mt6785-xiaomi-begonia-audio-i2c6.dtsi
+ *   - 0020-mt6785-xiaomi-begonia-ir-tx.dtsi
+ *   - 0022-mt6785-lvts-thermal.dtsi
+ * with zero conflicts against LVTS thermal or mt6785.dtsi line context.
+ *
+ * NOTE: Do NOT apply 0023-arm64-dts-mediatek-mt6785-Add-CPU-idle-state.patch
+ * if you #include this snippet.
+ */
+
+/ {
+	cpus {
+		idle-states {
+			entry-method = "psci";
+
+			/*
+			 * Parameters from the vendor (Xiaomi begonia) device tree.
+			 * The vendor "mcdi-cluster" state (0x01010001) hangs the
+			 * system once all CPUs may enter it: powering down the
+			 * DynamIQ cluster needs the vendor MCDI/SPM support.
+			 */
+			cpu_off: cpu-off {
+				compatible = "arm,idle-state";
+				arm,psci-suspend-param = <0x00010001>;
+				local-timer-stop;
+				entry-latency-us = <600>;
+				exit-latency-us = <600>;
+				min-residency-us = <1200>;
+			};
+		};
+	};
+};
+
+&cpu0 {
+	cpu-idle-states = <&cpu_off>;
+};
+
+&cpu1 {
+	cpu-idle-states = <&cpu_off>;
+};
+
+&cpu2 {
+	cpu-idle-states = <&cpu_off>;
+};
+
+&cpu3 {
+	cpu-idle-states = <&cpu_off>;
+};
+
+&cpu4 {
+	cpu-idle-states = <&cpu_off>;
+};
+
+&cpu5 {
+	cpu-idle-states = <&cpu_off>;
+};
+
+&cpu6 {
+	cpu-idle-states = <&cpu_off>;
+};
+
+&cpu7 {
+	cpu-idle-states = <&cpu_off>;
+};

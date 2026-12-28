@@ -1,0 +1,21 @@
+# Phase D — Fast Charging 18W SMB1351 + Fuel Gauge + LBAT Throttle (GPL-2.0-only)
+# Source dir: ~/nura-xiaomi-begonia-study/sources/kernel/
+#
+# CONFLICT / PREREQUISITE WARNING:
+# - Do NOT reapply ~/begonia-pmos-wifi/patches/0021-power-supply-mt6359-fgadc-invert-current-polarity.patch
+#   (already applied in 6.16.4; reapplying inverts current_now again).
+# - Patches 0109, 0111, 0123, 0131 modify mtk_battery_manager.c / mtk_battery_algo.c,
+#   which require Nura's mtk_battery base series (0003, 0007, 0010-0013, 0021, 0025,
+#   0028, 0035, 0039, 0064, 0113) and disabling CONFIG_BATTERY_MT6359_FGADC.
+0106-arm64-dts-mediatek-mt6785-xiaomi-begonia-Enable-I2C8.patch
+0107-power-supply-Add-SMB1351-parallel-charger-driver-for.patch
+0108-arm64-dts-mediatek-mt6785-xiaomi-begonia-Add-the-SMB.patch
+0109-power-supply-begonia-PD-9-V-charging-with-the-SMB135.patch
+0110-arm64-dts-mediatek-mt6785-xiaomi-begonia-Sink-9-V-fr.patch
+0111-power-supply-begonia-End-parallel-charging-on-batter.patch
+0120-power-supply-mt6360_charger-IR-compensation-own-char.patch
+0121-arm64-dts-mediatek-mt6785-xiaomi-begonia-MT6360-IR-c.patch
+0122-power-supply-smb1351_charger-identify-on-start-float.patch
+0123-power-supply-begonia-CV-4.33-V-stock-end-of-parallel.patch
+0131-power-supply-mtk_battery-show-the-real-SOC-again-aft.patch
+0132-power-supply-mt6359-lbat-throttle-low-battery-voltag.patch

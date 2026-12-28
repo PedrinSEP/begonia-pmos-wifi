@@ -1,0 +1,13 @@
+# Phase D — HW Video Decode (VCODEC) + Mesa Panfrost Detile
+# Kernel patches (GPL-2.0-only) — source dir: ~/nura-xiaomi-begonia-study/sources/kernel/
+# Extmod targets (GPL-2.0-only): m2m vcu vdec ion (begonia-extmod-20261228/vcodec)
+# Userspace (MIT): sources/begonia-vcodec/ (vpud chroot is proprietary — local only, NEVER in git)
+0100-arm64-dts-mediatek-mt6785-xiaomi-begonia-add-the-VCU.patch
+0101-arm64-dts-mediatek-mt6785-xiaomi-begonia-add-the-vid.patch
+0102-arm64-dts-mediatek-mt6785-add-the-subsys-clock-of-th.patch
+
+# Mesa patches (MIT) — source dir: ~/nura-xiaomi-begonia-study/sources/packages/mesa/
+# Apply to packages/mesa APKBUILD (not to the kernel tree):
+# 0101-panfrost-mtk-detile-recursion.patch
+# 0102-panfrost-mtk-refresh-shadow-on-bind.patch
+# 0103-panfrost-mtk-detile-source-height.patch
