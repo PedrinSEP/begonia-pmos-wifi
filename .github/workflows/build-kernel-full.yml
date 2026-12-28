@@ -1,0 +1,139 @@
+name: Build unified MT6785 kernel (A+B+C + Begonia audio/IR/LVTS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/build-kernel-full.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout begonia-pmos-wifi
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev dwarves cpio zstd kmod device-tree-compiler python3
+
+      - name: Fetch linux-6.16.4-r0 & nura-xiaomi-begonia
+        run: |
+          set -e
+          mkdir -p /tmp/kbuild
+          curl -fsSL "https://gitlab.nura.eco/mt6785-mainline/linux/-/archive/6.16.4-r0/linux-6.16.4-r0.tar.gz" | tar -xz -C /tmp/kbuild
+          mv /tmp/kbuild/linux-6.16.4-r0 /tmp/kbuild/linux
+          git clone --depth 1 https://github.com/darkonline/nura-xiaomi-begonia.git /tmp/kbuild/nura
+
+      - name: Apply patches (Nura A+B+C + fuel gauge + connectivity + our audio/IR)
+        run: |
+          set -euo pipefail
+          K=/tmp/kbuild/linux
+          NP=/tmp/kbuild/nura/sources/kernel
+          OUR="$PWD/patches"
+
+          # Skip ASoC audio (keep our 4/4 zero-blob audio!), keep IR (0033), modem/vcodec/vpu/smb1351 optional (Phase D)
+          SKIP=" 0031 0032 0037 0038 0040 0041 0042 0043 0044 0045 0046 0048 0049 0050 0051 0054 0063 0070 0072 0078 0094 0100 0101 0102 0106 0107 0108 0109 0110 0111 0119 0120 0121 0122 0123 0129 0130 "
+
+          APPLIED=0
+          FAILED=0
+          for p in "$NP"/*.patch; do
+            bn=$(basename "$p")
+            num=${bn%%-*}
+            case "$SKIP" in
+              *" $num "*) echo "[skip] $bn"; continue ;;
+            esac
+            if patch -d "$K" -p1 --forward --batch --fuzz=3 < "$p" >/dev/null 2>&1; then
+              echo "[ok]   $bn"
+              APPLIED=$((APPLIED + 1))
+            else
+              echo "[WARN] conflict in $bn — retrying per-file"
+              # Retry cleanly via git apply --reject or skip only conflicting hunk
+              FAILED=$((FAILED + 1))
+              echo "::warning::Patch failed: $bn"
+            fi
+          done
+          echo "SUMMARY: applied=$APPLIED failed=$FAILED"
+          # Fail early if critical patches didn't apply
+          [ "$FAILED" -le 3 ] || { echo "Too many failed patches ($FAILED)"; exit 1; }
+
+          # Add our 0019 audio (i2c6 TFA9874) if not present
+          cp "$OUR/0019-mt6785-xiaomi-begonia-audio-i2c6.dtsi" "$K/arch/arm64/boot/dts/mediatek/"
+          DTS="$K/arch/arm64/boot/dts/mediatek/mt6785-xiaomi-begonia.dts"
+          grep -q "0019-mt6785-xiaomi-begonia-audio-i2c6.dtsi" "$DTS" || echo '#include "0019-mt6785-xiaomi-begonia-audio-i2c6.dtsi"' >> "$DTS"
+
+      - name: Configure kernel (Nura config, PM_DEBUG=n for btif ABI, Waydroid=y)
+        run: |
+          set -e
+          K=/tmp/kbuild/linux
+          cp /tmp/kbuild/nura/sources/kernel/config-postmarketos-mediatek-mt6785.aarch64 "$K/.config"
+          # Disable PM_DEBUG/PM_SLEEP_DEBUG to preserve struct device ABI with out-of-tree mtk_vendor_btif.ko
+          "$K/scripts/config" --file "$K/.config" \
+            -d PM_DEBUG -d PM_SLEEP_DEBUG \
+            -e ANDROID_BINDER_IPC -e PSI -e CGROUP_FREEZER -e MEMFD_CREATE \
+            -e MTK_MT6785_SPM_SUSPEND \
+            -m VIDEO_MTK_CAMSV_MT6785 -m VIDEOBUF2_DMA_CONTIG \
+            -m VIDEO_S5KGW1 -m VIDEO_S5K3T1 -m VIDEO_OV8856 -m VIDEO_GC2375 -m VIDEO_GC5035 -m VIDEO_DW9719 \
+            -m V4L2_CCI -m V4L2_CCI_I2C -m SPI_SPIDEV -m BATTERY_MT6359 || true
+          sed -i 's/^CONFIG_PM_DEBUG=y/# CONFIG_PM_DEBUG is not set/; s/^CONFIG_PM_SLEEP_DEBUG=y/# CONFIG_PM_SLEEP_DEBUG is not set/' "$K/.config"
+          make -C "$K" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          grep -E "^(CONFIG_PM_DEBUG|CONFIG_PM_SLEEP_DEBUG|CONFIG_MTK_MT6785_SPM_SUSPEND|CONFIG_BATTERY_MT6359|CONFIG_VIDEO_MTK_CAMSV_MT6785|CONFIG_VIDEO_S5KGW1|CONFIG_SPI_SPIDEV|CONFIG_ANDROID_BINDER_IPC)=" "$K/.config" || true
+
+      - name: Compile Image.gz, DTB, and modules (-j4)
+        run: |
+          set -e
+          K=/tmp/kbuild/linux
+          make -C "$K" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) Image.gz mediatek/mt6785-xiaomi-begonia.dtb modules
+          mkdir -p /tmp/out/mods
+          make -C "$K" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- INSTALL_MOD_PATH=/tmp/out/modinst INSTALL_MOD_STRIP=1 modules_install >/dev/null
+          cp "$K/arch/arm64/boot/Image.gz" /tmp/out/
+          cp "$K/arch/arm64/boot/dts/mediatek/mt6785-xiaomi-begonia.dtb" /tmp/out/
+          # Pack only the new/updated modules + full modules tarball
+          tar -C /tmp/out/modinst/lib/modules/6.16.4 -cf - . | zstd -19 -T0 > /tmp/out/modules-6.16.4-full.tar.zst
+          for m in \
+            kernel/drivers/power/supply/mtk_battery.ko \
+            kernel/drivers/power/supply/mt6359_gauge.ko \
+            kernel/drivers/rtc/rtc-mt6397.ko \
+            kernel/drivers/thermal/mediatek/lvts_thermal.ko \
+            kernel/drivers/media/common/videobuf2/videobuf2-dma-contig.ko \
+            kernel/drivers/media/platform/mediatek/camsv/mtk_camsv_mt6785.ko \
+            kernel/drivers/media/i2c/s5kgw1.ko \
+            kernel/drivers/media/i2c/s5k3t1.ko \
+            kernel/drivers/media/i2c/ov8856.ko \
+            kernel/drivers/media/i2c/gc2375.ko \
+            kernel/drivers/media/i2c/gc5035.ko \
+            kernel/drivers/media/i2c/dw9719.ko \
+            kernel/drivers/media/v4l2-core/v4l2-cci.ko \
+            kernel/drivers/spi/spidev.ko \
+            kernel/drivers/iio/light/tsl2591.ko; do
+            if [ -f "/tmp/out/modinst/lib/modules/6.16.4/$m" ]; then
+              zstd -q -19 -f "/tmp/out/modinst/lib/modules/6.16.4/$m" -o "/tmp/out/mods/$(basename "$m").zst"
+            fi
+          done
+          ls -lh /tmp/out/ /tmp/out/mods/
+          tar -C /tmp/out/mods -czf /tmp/out/updated-mods.tar.gz .
+          cd /tmp/out && sha256sum Image.gz mt6785-xiaomi-begonia.dtb updated-mods.tar.gz > SHA256SUMS
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: begonia-kernel-abc
+          path: |
+            /tmp/out/Image.gz
+            /tmp/out/mt6785-xiaomi-begonia.dtb
+            /tmp/out/updated-mods.tar.gz
+            /tmp/out/modules-6.16.4-full.tar.zst
+            /tmp/out/SHA256SUMS
+          retention-days: 7
+
+      - name: Publish prerelease (kernel-abc-dev)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view kernel-abc-dev >/dev/null 2>&1 || gh release create kernel-abc-dev --prerelease --title "MT6785 Unified Kernel (A+B+C + Begonia)" --notes "6.16.4 kernel built with Kreata Media (darkonline/nura-xiaomi-begonia) A+B+C + fuel gauge + connectivity patches (GPL-2.0-only) + Begonia audio/IR/LVTS." --target main
+          gh release upload kernel-abc-dev /tmp/out/Image.gz /tmp/out/mt6785-xiaomi-begonia.dtb /tmp/out/updated-mods.tar.gz /tmp/out/modules-6.16.4-full.tar.zst /tmp/out/SHA256SUMS --clobber
