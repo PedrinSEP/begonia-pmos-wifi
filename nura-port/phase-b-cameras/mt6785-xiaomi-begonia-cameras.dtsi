@@ -176,7 +176,7 @@
 		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
 		reset-gpios = <&pio 118 GPIO_ACTIVE_LOW>;
 		orientation = <1>;
-		rotation = <270>;
+		rotation = <90>;
 		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
 		avdd-supply = <&cam0_avdd>;
 		dvdd-supply = <&cam0_dvdd>;
@@ -242,7 +242,7 @@
 		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
 		powerdown-gpios = <&pio 119 GPIO_ACTIVE_HIGH>;
 		orientation = <1>;
-		rotation = <270>;
+		rotation = <90>;
 		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
 		avdd-supply = <&cam4_avdd>;
 
@@ -282,7 +282,7 @@
 		clock-frequency = <24000000>;
 		reset-gpios = <&pio 197 GPIO_ACTIVE_LOW>;
 		orientation = <1>;
-		rotation = <270>;
+		rotation = <90>;
 		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
 		avdd-supply = <&cam4_avdd>;
 		dvdd-supply = <&cam4_dvdd>;
@@ -308,7 +308,7 @@
 		clock-frequency = <26000000>;
 		reset-gpios = <&pio 125 GPIO_ACTIVE_LOW>;
 		orientation = <1>;
-		rotation = <270>;
+		rotation = <90>;
 		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
 		avdd-supply = <&cam1_avdd>;
 

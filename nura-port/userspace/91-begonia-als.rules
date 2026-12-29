@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Redmi Note 8 Pro (xiaomi-begonia): stk3310 sits behind dark glass (reports 0 lux),
+# while tsl2591 gives real ambient lux (169-174 lux indoor). Route iio-sensor-proxy cleanly.
+ACTION=="add|change", SUBSYSTEM=="iio", ATTRS{name}=="stk3310", ENV{IIO_SENSOR_PROXY_TYPE}="iio-poll-proximity"
+ACTION=="add|change", SUBSYSTEM=="iio", ATTRS{name}=="tsl2591", ENV{IIO_SENSOR_PROXY_TYPE}="iio-poll-als"
