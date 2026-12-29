@@ -4,7 +4,7 @@ Kernel: **`6.16.4 #1 SMP PREEMPT`** (GitHub Actions run `52408188353`, commit `6
 Shell: **`Cheip OS` (`feat/begonia-shell` @ `d5d7e7a`, Skia Ganesh GLES + AFBC, `cortex-a55`)**  
 Android: **Waydroid Android 13 + Magisk v31.1 (`31100`)**
 
-> Credits: Selective kernel/camera/fingerprint/deepsleep patches ported from **Kreata Media (`darkonline/nura-xiaomi-begonia`)** with strict license separation (`GPL-2.0-only` kernel/patches, `MIT` userspace tools, `LGPL-2.1-or-later AND GPL-2.0-or-later` libcamera). Zero proprietary blobs or credentials committed.
+> Credits: Selective kernel/camera/fingerprint/deepsleep patches ported from **Artur (`@darkonline`, Telegram `@x0cooper` / Kreata Media — [`darkonline/nura-xiaomi-begonia`](https://github.com/darkonline/nura-xiaomi-begonia), Cheip OS [Issue #220](https://github.com/cheipstudio-cmyk/cheip-os/issues/220))** with strict license separation (`GPL-2.0-only` kernel/patches, `MIT` userspace tools, `LGPL-2.1-or-later AND GPL-2.0-or-later` libcamera), alongside prior Cheip OS `xiaomi-begonia` integration work by **[`@vicentolabs`](https://github.com/vicentolabs)** ([PR #478](https://github.com/cheipstudio-cmyk/cheip-os/pull/478)). Zero proprietary blobs or credentials committed.
 
 ## Verified Live on Device (`boot-final-abc-v5.img`, `0` failed systemd system & user units)
 

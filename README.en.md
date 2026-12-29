@@ -137,7 +137,9 @@ sudo systemctl daemon-reload
 
 - Wi-Fi/connsys forward-port (`begonia-conn-wifi` @ `3a1ea769`): **minorum** (`mt6785-mainline/linux` MR !2 and `mt6785-mainline/firmware` MR !1).
 - pmOS/Tianma workflow base: `begonia-pmos-tianma` and MR !8852 (Dinolek / postmarketOS).
-- Native audio drivers (`mt6785_afe_begonia`, `tfa9874_begonia`, `mt6359_begonia`), `bt_mtk_wmt`, IR Blaster DTB (`0020`), boot/portal/gesture fixes, and bilingual docs: **PedrinSEP** + Antigravity agents.
+- **Artur ([`@darkonline`](https://github.com/darkonline), Telegram `@x0cooper` / Kreata Media):** author and maintainer of the **[`darkonline/nura-xiaomi-begonia`](https://github.com/darkonline/nura-xiaomi-begonia)** Linux port (kernel patches `0001–0136`, out-of-tree modules, services, and packages — selectively integrated under `nura-port/` with strict `GPL-2.0-only` / `MIT` / `LGPL-2.1-or-later` license separation) and original Cheip OS device request ([Issue #220](https://github.com/cheipstudio-cmyk/cheip-os/issues/220)).
+- **[`@vicentolabs`](https://github.com/vicentolabs):** co-maintainer and author of the Cheip OS integration in [`cheipstudio-cmyk/cheip-os#478`](https://github.com/cheipstudio-cmyk/cheip-os/pull/478) (device package, `session`/`pre-begonia`, systemd and `/run/user/10000` fixes, kernel config optimisation, Tianma touch patches `0137–0138`, power-off patches `0139–0140`, camera fixes, docs, and phone testing).
+- Native zero-blob audio drivers (`mt6785_afe_begonia`, `tfa9874_begonia`, `mt6359_begonia`), `bt_mtk_wmt`, IR Blaster DTB (`0020`), Skia Ganesh GLES + AFBC / Waydroid + Magisk v31.1 integration, boot/portal/gesture fixes, and bilingual docs: **PedrinSEP** + Antigravity agents.
 
 ## Repository Maintenance Rule
 
