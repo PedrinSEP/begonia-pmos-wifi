@@ -133,13 +133,17 @@ sudo systemctl daemon-reload
 
 ---
 
-## Créditos e Upstream
+## Créditos, Autoria e Origem (Provenance)
 
-- Forward-port Wi-Fi/connsys (`begonia-conn-wifi` @ `3a1ea769`): **minorum** (`mt6785-mainline/linux` MR !2 e `mt6785-mainline/firmware` MR !1).
-- Base do workflow pmOS/Tianma: `begonia-pmos-tianma` e MR !8852 (Dinolek / postmarketOS).
-- **Artur ([`@darkonline`](https://github.com/darkonline), Telegram `@x0cooper` / Kreata Media):** autor e mantenedor do port Linux **[`darkonline/nura-xiaomi-begonia`](https://github.com/darkonline/nura-xiaomi-begonia)** (patches de kernel `0001–0136`, módulos OOT, serviços e pacotes — integrados seletivamente em `nura-port/` com separação estrita de licenças `GPL-2.0-only` / `MIT` / `LGPL-2.1-or-later`) e autor da requisição original no Cheip OS ([Issue #220](https://github.com/cheipstudio-cmyk/cheip-os/issues/220)).
-- **[`@vicentolabs`](https://github.com/vicentolabs):** co-mantenedor e autor da integração Cheip OS em [`cheipstudio-cmyk/cheip-os#478`](https://github.com/cheipstudio-cmyk/cheip-os/pull/478) (pacote de dispositivo, `session`/`pre-begonia`, fixes de systemd e `/run/user/10000`, otimização de Kconfig, patches Tianma `0137–0138` e power-off `0139–0140`, câmera, docs e testes no aparelho).
-- Drivers nativos zero-blob de áudio (`mt6785_afe_begonia`, `tfa9874_begonia`, `mt6359_begonia`), `bt_mtk_wmt`, DTB IR Blaster (`0020`), integração Skia Ganesh GLES + AFBC / Waydroid + Magisk v31.1, fixes de boot/portal/gestos e documentação bilíngue: **PedrinSEP** + agentes Antigravity.
+### 100% Autoral (`@PedrinSEP` + agentes Antigravity)
+- **Drivers nativos zero-blob de áudio 4/4:** `mt6785_afe_begonia`, `mt6785_afe_begonia_mic`, `tfa9874_begonia`, `mt6359_begonia` (extração automatizada de `tfa98xx.cnt`, dual-mic estéreo `VUL12`, P2 + `ACCDET`, earpiece).
+- **Conectividade, IR, Sensores & Userspace:** `bt_mtk_wmt`, DTB IR Blaster `38 kHz` (`0020`), `91-begonia-als.rules` (`tsl2591`/`stk3310`), `cheip-usb-begonia` (MTP FunctionFS seguro sem derrubar rede USB), `cheip-ir`, build CI **Skia Ganesh GLES + AFBC (`cortex-a55`)**, integração Waydroid Android 13 + **Magisk v31.1** overlay + `revanced-gms-stub` (3 KB) + fixes de compositor/toque no Cheip OS.
+
+### Base Upstream & Patches Integrados Seletivamente (Com Atribuição Completa)
+- **minorum:** forward-port Wi-Fi/connsys (`begonia-conn-wifi` @ `3a1ea769`, `mt6785-mainline/linux` MR !2 e `mt6785-mainline/firmware` MR !1).
+- **Dinolek / postmarketOS:** base do workflow pmOS/Tianma (`begonia-pmos-tianma` e MR !8852).
+- **Artur ([`@darkonline`](https://github.com/darkonline), Telegram `@x0cooper` / Kreata Media):** autor e mantenedor de **[`darkonline/nura-xiaomi-begonia`](https://github.com/darkonline/nura-xiaomi-begonia)** (e autor da [Issue #220](https://github.com/cheipstudio-cmyk/cheip-os/issues/220) no Cheip OS), de onde integramos seletivamente em **`nura-port/`** (creditado desde o commit inicial `83df9b6` com separação estrita `GPL-2.0-only` / `MIT` / `LGPL-2.1-or-later`) os patches de Deep Sleep SPM, câmeras + `libcamera` SoftISP, `fpcd`/`libfprint` `FPC1511` e fuel gauge `mtk_battery`.
+- **[`@vicentolabs`](https://github.com/vicentolabs):** autor do port paralelo independente de Cheip OS em [`cheipstudio-cmyk/cheip-os#478`](https://github.com/cheipstudio-cmyk/cheip-os/pull/478) (referenciado por transparência; **`0` linhas de código** de `#478` foram usadas neste repositório ou na nossa PR `#481`).
 
 ## Regra de Manutenção do Repositório
 
